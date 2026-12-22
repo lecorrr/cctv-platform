@@ -8,7 +8,7 @@ compose() { docker compose --profile demo --progress quiet "$@"; }
 opcli() { compose run --rm --no-TTY opcli "$@" 2>&1; }
 status() { compose run --rm --no-TTY ctl status 2>/dev/null; }
 
-search() { opcli search -reason "drill: does the search answer" | tail -n 1; }
+search() { opcli search -reason "drill: does the search answer"; }
 alert() { timeout 60 docker compose --profile demo --progress quiet run --rm --no-TTY opcli alerts -count 1 2>/dev/null; }
 
 stream_grows() {
@@ -28,13 +28,18 @@ expect() {
             return
         fi
         if [ "$tries" -ge 30 ]; then
-            printf '  FAILED  %s\n%s\n' "$1" "$output" >&2
+            printf '  FAILED  %s\n' "$1" >&2
+            printf '%s\n' "$output" | grep . | tail -n 3 >&2
             exit 1
         fi
         tries=$((tries + 1))
         sleep 2
     done
 }
+
+# Also after a failed check, nothing stays switched off.
+trap 'compose up --detach --wait' EXIT
+trap 'exit 130' INT TERM
 
 echo "ClickHouse is away"
 compose stop clickhouse
@@ -80,4 +85,3 @@ complete() {
 }
 expect "every detection arrived in ClickHouse and in Qdrant, and none became a dead letter" "^complete" complete
 status
-compose start camsim

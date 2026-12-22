@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1, 2026-12-22
+
+- `make drill` failed with Docker Compose 2, which prints an empty line after a command that fails.
+  It also starts everything again when a check fails.
+
 ## 0.1.0, 2026-12-22
 
 The event side of the platform.
