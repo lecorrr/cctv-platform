@@ -193,12 +193,6 @@ func TestWorkerSurvivesARestartOfNATS(t *testing.T) {
 func TestAStoppedWorkerLeavesItsBatchToTheNextOne(t *testing.T) {
 	n := testenv.StartNATS(t)
 	n.Setup()
-	_, setup := n.Connect("setup")
-	// The deployed wait is a minute, too long for a test.
-	_, err := setup.CreateOrUpdateConsumer(t.Context(), bus.Detections, jetstream.ConsumerConfig{
-		Durable: bus.IndexEvents, FilterSubject: "detections.v1.>", AckWait: time.Second,
-	})
-	require.NoError(t, err)
 	_, js := n.Connect("ingest")
 	s := &store{}
 	reached := make(chan struct{}, 10)
@@ -210,6 +204,8 @@ func TestAStoppedWorkerLeavesItsBatchToTheNextOne(t *testing.T) {
 	stop()
 
 	s.breakWith(nil)
+	started := time.Now()
 	startWorker(t, n, s)
 	eventuallySaved(t, s, want)
+	assert.Less(t, time.Since(started), 5*time.Second, "the batch waited for its time to acknowledge")
 }

@@ -62,8 +62,10 @@ const (
 	auditHeadSubject = "audit.v1.head"
 	deadLetterPrefix = "dlq.v1."
 
-	// A batch is redelivered when it is neither stored nor extended for this long.
-	ackWait = time.Minute
+	// A batch is redelivered when it is neither finished nor extended for this long, which takes a crash: a worker
+	// that stops gives its batch back. Alerts cannot wait that long.
+	ackWait      = time.Minute
+	alertAckWait = 10 * time.Second
 )
 
 // Sizes are per installation, so they come from the configuration of the setup command.
@@ -110,7 +112,7 @@ func consumers() []jetstream.ConsumerConfig {
 	return []jetstream.ConsumerConfig{
 		{Durable: IndexEvents, FilterSubject: detection.Subjects, AckWait: ackWait, MaxAckPending: 20_000},
 		{Durable: IndexVectors, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 5_000},
-		{Durable: RaiseAlerts, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 5_000},
+		{Durable: RaiseAlerts, FilterSubject: detection.VehicleSubjects, AckWait: alertAckWait, MaxAckPending: 5_000},
 	}
 }
 

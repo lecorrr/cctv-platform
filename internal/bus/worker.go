@@ -82,6 +82,10 @@ func (w *Worker[T]) Run(ctx context.Context) error {
 			err = w.next(ctx, consumer, log)
 		}
 		if ctx.Err() != nil {
+			// The process ends next, and the last acknowledgements may still be in the buffer.
+			if err := w.JetStream.Conn().FlushTimeout(time.Second); err != nil {
+				log.Warn("the last batch may come again", "error", err)
+			}
 			return nil
 		}
 		if err != nil {
@@ -131,7 +135,8 @@ func (w *Worker[T]) process(ctx context.Context, batch []received[T], log *slog.
 			return
 		}
 		if ctx.Err() != nil {
-			return // not acknowledged, so another worker gets the batch
+			w.giveBack(batch, log)
+			return
 		}
 		var permanent *permanentError
 		if errors.As(err, &permanent) {
@@ -154,6 +159,7 @@ func (w *Worker[T]) process(ctx context.Context, batch []received[T], log *slog.
 			}
 		}
 		if !sleep(ctx, delay/2+rand.N(delay/2)) {
+			w.giveBack(batch, log)
 			return
 		}
 	}
@@ -168,6 +174,16 @@ func (w *Worker[T]) acknowledge(batch []received[T], log *slog.Logger) {
 		}
 	}
 	processed.WithLabelValues(w.Consumer, "done").Add(float64(len(batch)))
+}
+
+// giveBack lets the next worker have the batch at once. Otherwise it would come only when the time to acknowledge is over.
+func (w *Worker[T]) giveBack(batch []received[T], log *slog.Logger) {
+	for _, r := range batch {
+		if err := r.msg.Nak(); err != nil {
+			log.Warn("cannot give a message back", "error", err)
+			return
+		}
+	}
 }
 
 func (w *Worker[T]) bury(ctx context.Context, msg jetstream.Msg, reason error, log *slog.Logger) {
