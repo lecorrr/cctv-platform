@@ -50,7 +50,9 @@ make video
 
 This saves the newest video of an alert to `alert.mp4`: the ten seconds before the vehicle was
 seen and the twenty after it. The vehicle is in the middle of the picture at the moment that the
-alert names.
+alert names. Here it is AB2272AI, 0.04 seconds after its alert:
+
+![Four lanes of made-up vehicles with their plates, the yellow one with the plate AB2272AI in the middle](docs/alert-video.png)
 
 ```bash
 make search PLATE='*77*' MATCH=pattern
