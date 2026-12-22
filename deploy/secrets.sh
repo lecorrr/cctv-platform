@@ -5,6 +5,11 @@ cd "$(dirname "$0")/.."
 if [ -e .env ]; then
     exit 0
 fi
+if docker volume inspect cctv-platform_postgres > /dev/null 2>&1; then
+    echo "The databases of an earlier installation are still here and expect the passwords in its .env." >&2
+    echo "Copy that file to this folder, or delete the databases with: make destroy" >&2
+    exit 1
+fi
 umask 077
 while IFS= read -r line; do
     case "$line" in

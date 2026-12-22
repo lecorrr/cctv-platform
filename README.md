@@ -128,6 +128,8 @@ It prints the key of the device and the ids of its cameras. The next one asks fo
 docker compose run --rm ctl user add -login petro -role analyst -groups North
 ```
 
+- **Passwords** are in `.env`, made by the first `make`. The databases accept no others, so the file
+  belongs to every backup and moves along to a new folder.
 - **Update:** `make up` builds the new version, runs the migrations and waits until every service
   is ready. The installed version is `VERSION` in `.env`.
 - **Roll back:** put the previous version into `.env`, then `docker compose up --detach --wait`.

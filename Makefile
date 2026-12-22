@@ -3,6 +3,7 @@ BUF := npx --yes @bufbuild/buf@1.76.0
 GOLANGCI := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 CODEGEN := go tool -modfile=tools/go.mod oapi-codegen
 RUN := docker compose --progress quiet run --rm
+OURS := label=com.docker.compose.project=cctv-platform
 TEST_COMPOSE := docker compose --file test/compose.yaml
 
 PLATE ?=
@@ -56,7 +57,10 @@ down: ## stop everything and keep the data
 	docker compose --profile demo down
 
 destroy: ## stop everything and delete the data and the passwords
-	docker compose --profile demo down --volumes
+	@# By label and not with Compose, which would want the .env that may be missing.
+	docker ps --all --quiet --filter $(OURS) | xargs --no-run-if-empty docker rm --force
+	docker volume ls --quiet --filter $(OURS) | xargs --no-run-if-empty docker volume rm
+	docker network ls --quiet --filter $(OURS) | xargs --no-run-if-empty docker network rm
 	rm -f .env
 
 .PHONY: check lint lint-contracts breaking test test-integration generate bench
