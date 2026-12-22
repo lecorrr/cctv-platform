@@ -62,6 +62,7 @@ func run[C any](name string, setup func(*Service, C) error, log *slog.Logger) er
 		return fmt.Errorf("configuration: %w", err)
 	}
 	log = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: base.LogLevel})).With("service", name, "version", Version)
+	slog.SetDefault(log) // some libraries use it
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
