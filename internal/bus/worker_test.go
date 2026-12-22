@@ -211,6 +211,27 @@ func TestAStoppedWorkerLeavesItsBatchToTheNextOne(t *testing.T) {
 	assert.Less(t, time.Since(started), 5*time.Second, "the batch waited for its time to acknowledge")
 }
 
+func TestALostIndexIsFilledAgain(t *testing.T) {
+	n := testenv.StartNATS(t)
+	n.Setup()
+	_, setup := n.Connect("setup")
+	_, js := n.Connect("ingest")
+	s := &store{}
+	want := numbers(25)
+	publish(t, js, want...)
+	startWorker(t, n, s)
+	eventuallySaved(t, s, want)
+	before := lostMessages(t)
+
+	s.mu.Lock()
+	s.saved = nil
+	s.mu.Unlock()
+	require.NoError(t, bus.Reindex(t.Context(), setup, bus.IndexEvents), "the worker keeps running")
+	eventuallySaved(t, s, want)
+	assert.Zero(t, lostMessages(t)-before)
+	require.Error(t, bus.Reindex(t.Context(), setup, "index-everything"))
+}
+
 func lostMessages(t *testing.T) float64 {
 	t.Helper()
 	families, err := prometheus.DefaultGatherer.Gather()

@@ -23,6 +23,7 @@ import (
 	"github.com/caarlos0/env/v11"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"golang.org/x/term"
 
 	"github.com/lecorrr/cctv-platform/internal/access"
 	"github.com/lecorrr/cctv-platform/internal/alert"
@@ -42,12 +43,13 @@ type command struct {
 
 var commands = []command{
 	{"setup", "", "create or update the databases, the streams and the vector collection", setup},
-	{"user add", "-login NAME -role ROLE -groups A,B", "add a user; the password is read from the standard input", addUser},
+	{"user add", "-login NAME -role ROLE -groups A,B", "add a user; it asks for the password or reads it from a pipe", addUser},
 	{"user disable", "-login NAME", "disable a user and end their sessions", disableUser},
 	{"device add", "-name NAME -camera CAMERA=GROUP ...", "register a device with its cameras and print its key", addDevice},
 	{"device revoke", "-name NAME", "refuse a device from now on", revokeDevice},
 	{"device new-key", "-name NAME", "replace the key of a device, or bring a revoked one back, and print the key", replaceDeviceKey},
 	{"audit verify", "", "check that no audit record was changed or removed", verifyAudit},
+	{"reindex", "events|vectors", "fill ClickHouse or Qdrant again from the detections in the stream", reindex},
 	{"dead-letters list", "", "show the messages that could not be processed", listDeadLetters},
 	{"dead-letters replay", "", "process them again, after the cause is fixed", replayDeadLetters},
 	{"demo", "", "register a made-up site for camsim and print its settings", demo},
@@ -160,9 +162,9 @@ func addUser(ctx context.Context, args []string) error {
 	if *login == "" || !access.Role(*role).Valid() {
 		return errors.New("user add needs -login and a -role of operator, analyst, supervisor or auditor")
 	}
-	password, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if password = strings.TrimRight(password, "\r\n"); password == "" {
-		return fmt.Errorf("no password on the standard input: %w", err)
+	password, err := readPassword()
+	if err != nil {
+		return err
 	}
 	hash, err := operator.HashPassword(*login, password)
 	if err != nil {
@@ -180,6 +182,30 @@ func addUser(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("added %s as %s\n", strings.ToLower(*login), *role)
 	return nil
+}
+
+// readPassword asks for the password without showing it, or takes the first line of a pipe.
+func readPassword() (string, error) {
+	var text string
+	if stdin := int(os.Stdin.Fd()); term.IsTerminal(stdin) {
+		fmt.Fprint(os.Stderr, "Password: ")
+		data, err := term.ReadPassword(stdin)
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return "", fmt.Errorf("read the password: %w", err)
+		}
+		text = string(data)
+	} else {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("read the password: %w", err)
+		}
+		text = strings.TrimRight(line, "\r\n")
+	}
+	if text == "" {
+		return "", errors.New("the password is empty")
+	}
+	return text, nil
 }
 
 func disableUser(ctx context.Context, args []string) error {
@@ -289,6 +315,23 @@ func verifyAudit(ctx context.Context, _ []string) error {
 		return err
 	}
 	fmt.Printf("%d records, the chain is intact\n", count)
+	return nil
+}
+
+func reindex(ctx context.Context, args []string) error {
+	consumer := map[string]string{"events": bus.IndexEvents, "vectors": bus.IndexVectors}[strings.Join(args, " ")]
+	if consumer == "" {
+		return errors.New("reindex needs events or vectors")
+	}
+	nc, js, err := openStream()
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+	if err := bus.Reindex(ctx, js, consumer); err != nil {
+		return err
+	}
+	fmt.Println("the indexer starts again from the oldest detection in the stream")
 	return nil
 }
 

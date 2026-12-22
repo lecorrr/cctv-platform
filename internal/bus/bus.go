@@ -3,6 +3,7 @@ package bus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -122,6 +123,24 @@ func consumers() []jetstream.ConsumerConfig {
 		{Durable: IndexVectors, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 5_000},
 		{Durable: RaiseAlerts, FilterSubject: detection.VehicleSubjects, AckWait: alertAckWait, MaxAckPending: 5_000},
 	}
+}
+
+// Reindex lets IndexEvents or IndexVectors start again from the oldest detection in the stream, to fill an index that
+// was lost. The indexer may keep running.
+func Reindex(ctx context.Context, js jetstream.JetStream, consumer string) error {
+	for _, cfg := range consumers() {
+		if cfg.Durable != consumer {
+			continue
+		}
+		if err := js.DeleteConsumer(ctx, Detections, consumer); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+			return fmt.Errorf("consumer %s: %w", consumer, err)
+		}
+		if _, err := js.CreateOrUpdateConsumer(ctx, Detections, cfg); err != nil {
+			return fmt.Errorf("consumer %s: %w", consumer, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("there is no consumer %s", consumer)
 }
 
 // Setup creates or updates the streams and consumers. The services themselves have no right to.
