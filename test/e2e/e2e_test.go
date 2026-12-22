@@ -1,0 +1,274 @@
+//go:build integration
+
+// Package e2e runs the built programs against real databases and breaks things while traffic flows.
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/lecorrr/cctv-platform/internal/clickhouse"
+	"github.com/lecorrr/cctv-platform/internal/detection"
+	"github.com/lecorrr/cctv-platform/internal/qdrant"
+	"github.com/lecorrr/cctv-platform/internal/search"
+	"github.com/lecorrr/cctv-platform/internal/sim"
+	"github.com/lecorrr/cctv-platform/internal/testenv"
+	"github.com/lecorrr/cctv-platform/internal/watchlist"
+)
+
+const password = "correct horse battery"
+
+type platform struct {
+	t          *testing.T
+	bin        string
+	nats       *testenv.NATS
+	db         *testenv.Postgres
+	clickhouse clickhouse.Config
+	qdrant     qdrant.Config
+	ports      map[string]int
+	running    map[string]*exec.Cmd
+}
+
+func build(t *testing.T) *platform {
+	t.Helper()
+	p := &platform{t: t, bin: t.TempDir(), nats: testenv.StartNATS(t), db: testenv.StartPostgres(t),
+		clickhouse: testenv.StartClickHouse(t), qdrant: testenv.StartQdrant(t), ports: map[string]int{}, running: map[string]*exec.Cmd{}}
+	cmd := exec.Command("go", "build", "-o", p.bin, "./cmd/...")
+	cmd.Dir = testenv.RepoRoot()
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	t.Cleanup(func() {
+		for _, cmd := range p.running {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	return p
+}
+
+func (p *platform) env(role, natsUser string) []string {
+	cfg := p.nats.Config(natsUser)
+	url := p.db.OwnerURL()
+	if role != "" {
+		url = p.db.RoleURL(role)
+	}
+	return append(os.Environ(),
+		"DATABASE_URL="+url,
+		"NATS_URL="+cfg.URL, "NATS_USER="+cfg.User, "NATS_PASSWORD="+cfg.Password,
+		"CLICKHOUSE_ADDR="+p.clickhouse.Addr, "CLICKHOUSE_DATABASE="+p.clickhouse.Database,
+		"CLICKHOUSE_USER="+p.clickhouse.User, "CLICKHOUSE_PASSWORD="+p.clickhouse.Password,
+		"QDRANT_HOST="+p.qdrant.Host, "QDRANT_API_KEY="+p.qdrant.APIKey, "QDRANT_COLLECTION="+p.qdrant.Collection,
+	)
+}
+
+func (p *platform) ctl(stdin string, args ...string) string {
+	p.t.Helper()
+	cmd := exec.Command(filepath.Join(p.bin, "cctvctl"), args...)
+	cmd.Env, cmd.Stdin = p.env("", "setup"), strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	require.NoError(p.t, err, "cctvctl %s: %s", strings.Join(args, " "), out)
+	return string(out)
+}
+
+func (p *platform) start(name string) {
+	p.t.Helper()
+	if _, known := p.ports[name]; !known {
+		p.ports[name], p.ports[name+" monitor"] = freePort(p.t), freePort(p.t)
+	}
+	cmd := exec.Command(filepath.Join(p.bin, name))
+	cmd.Env = append(p.env("cctv_"+name, name),
+		fmt.Sprintf("HTTP_ADDR=127.0.0.1:%d", p.ports[name]), fmt.Sprintf("MONITOR_ADDR=127.0.0.1:%d", p.ports[name+" monitor"]))
+	cmd.Stdout, cmd.Stderr = p.t.Output(), p.t.Output()
+	require.NoError(p.t, cmd.Start())
+	p.running[name] = cmd
+	require.EventuallyWithT(p.t, func(c *assert.CollectT) {
+		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/readyz", p.ports[name+" monitor"]))
+		if assert.NoError(c, err) {
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			assert.Equal(c, http.StatusOK, resp.StatusCode, "%s", body)
+		}
+	}, 20*time.Second, 50*time.Millisecond, name)
+}
+
+func (p *platform) kill(name string) {
+	p.t.Helper()
+	require.NoError(p.t, p.running[name].Process.Signal(syscall.SIGKILL))
+	_ = p.running[name].Wait()
+	delete(p.running, name)
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func (p *platform) call(token, method, path string, body any) map[string]any {
+	p.t.Helper()
+	data, err := json.Marshal(body)
+	require.NoError(p.t, err)
+	req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", p.ports["api"], path), bytes.NewReader(data))
+	require.NoError(p.t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(p.t, err)
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(resp.Body)
+	require.NoError(p.t, err)
+	require.Less(p.t, resp.StatusCode, 300, "%s %s: %s", method, path, answer)
+	var decoded map[string]any
+	require.NoError(p.t, json.Unmarshal(answer, &decoded))
+	return decoded
+}
+
+func TestNothingIsLostOrCountedTwice(t *testing.T) {
+	p := build(t)
+	p.ctl("", "setup")
+	p.ctl("", "setup") // it can run on every deployment
+
+	var device struct {
+		Key     string
+		Cameras map[string]uuid.UUID
+	}
+	registered := p.ctl("", "device", "add", "-name", "gate server", "-camera", "north 1=north", "-camera", "north 2=north", "-camera", "south 1=south")
+	require.NoError(t, json.Unmarshal([]byte(registered), &device), registered)
+	p.ctl(password+"\n", "user", "add", "-login", "olena", "-role", "supervisor", "-groups", "north,south")
+	for _, name := range []string{"ingest", "indexer", "alerter", "api"} {
+		p.start(name)
+	}
+	token := p.call("", "POST", "/v1/sessions", map[string]string{"login": "olena", "password": password})["token"].(string)
+
+	cameras := []uuid.UUID{device.Cameras["north 1"], device.Cameras["north 2"], device.Cameras["south 1"]}
+	world := sim.NewWorld(7, 300, cameras)
+	var watched []watchlist.Entry
+	for i := range 20 {
+		plate := world.Vehicles[i*3].Plate
+		entry := p.call(token, "POST", "/v1/watch-entries", map[string]string{"plate": plate, "reason": "stolen, case 17-2026", "priority": "high"})
+		watched = append(watched, watchlist.Entry{ID: uuid.MustParse(entry["id"].(string)), Plate: plate})
+	}
+	time.Sleep(300 * time.Millisecond) // the alerter reloads the list within milliseconds
+	list := watchlist.NewList(watched)
+
+	reporter := &sim.Reporter{URL: fmt.Sprintf("http://127.0.0.1:%d", p.ports["ingest"]), Key: device.Key, Client: &http.Client{Timeout: 10 * time.Second}}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	const batches, batchSize = 80, 50
+	want := map[uuid.UUID]detection.Detection{}
+	wantSightings := map[string]int{}
+	begin := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	for i := range batches {
+		batch := make([]detection.Detection, batchSize)
+		for j := range batch {
+			d, _ := world.Next(begin.Add(time.Duration(i*batchSize+j) * 500 * time.Millisecond))
+			batch[j], want[d.ID] = d, d
+			if d.Plate != nil {
+				for _, m := range list.Find(d.Plate.Text, d.Plate.Confidence, d.SeenAt) {
+					wantSightings[m.Entry.Plate]++
+				}
+			}
+		}
+		rejected, err := reporter.Report(ctx, batch)
+		require.NoError(t, err)
+		require.Zero(t, rejected)
+		if i%10 == 3 { // the answer got lost on the way, so the device reports again
+			_, err := reporter.Report(ctx, batch)
+			require.NoError(t, err)
+		}
+		switch i {
+		case 15:
+			p.kill("indexer")
+		case 25:
+			p.start("indexer")
+		case 35:
+			p.kill("alerter")
+		case 40:
+			p.nats.Stop()
+			go func() { time.Sleep(time.Second); p.nats.Start() }()
+		case 50:
+			p.start("alerter")
+		}
+	}
+	require.NotEmpty(t, wantSightings)
+	t.Logf("%d detections reported, %d of the 20 watched plates were seen", len(want), len(wantSightings))
+
+	events, err := clickhouse.Open(p.clickhouse)
+	require.NoError(t, err)
+	defer events.Close()
+	everything := func() map[uuid.UUID]detection.Detection {
+		found := map[uuid.UUID]detection.Detection{}
+		q := search.Query{From: begin, To: time.Now(), Cameras: cameras, Limit: 10_000}
+		results, err := events.Search(ctx, q)
+		require.NoError(t, err)
+		for _, r := range results {
+			_, twice := found[r.ID]
+			require.False(t, twice, "%s is found twice", r.ID)
+			found[r.ID] = r.Detection
+		}
+		return found
+	}
+	var got map[uuid.UUID]detection.Detection
+	require.Eventually(t, func() bool { got = everything(); return len(got) >= len(want) }, 90*time.Second, 500*time.Millisecond)
+	require.Len(t, got, len(want))
+	for id, d := range want {
+		g := got[id]
+		assert.Equal(t, d.Plate, g.Plate)
+		assert.Equal(t, d.SeenAt, g.SeenAt)
+	}
+
+	vectors, err := qdrant.Open(p.qdrant)
+	require.NoError(t, err)
+	defer vectors.Close()
+	require.Eventually(t, func() bool {
+		for id := range want {
+			if _, err := vectors.Find(ctx, id); err != nil {
+				return false
+			}
+		}
+		return true
+	}, 60*time.Second, time.Second, "every detection has its vector")
+
+	sightings := func() map[string]int {
+		counted, cursor := map[string]int{}, ""
+		for {
+			page := p.call(token, "GET", "/v1/alerts?limit=200"+cursor, nil)
+			for _, item := range page["items"].([]any) {
+				a := item.(map[string]any)
+				counted[a["plate_watched"].(string)] += int(a["sightings"].(float64))
+			}
+			next, more := page["next_cursor"].(string)
+			if !more {
+				return counted
+			}
+			cursor = "&cursor=" + next
+		}
+	}
+	require.EventuallyWithT(t, func(c *assert.CollectT) { assert.Equal(c, wantSightings, sightings()) }, 90*time.Second, 500*time.Millisecond)
+
+	assert.Contains(t, p.ctl("", "dead-letters", "list"), "0 dead letters")
+	assert.Contains(t, p.ctl("", "audit", "verify"), "the chain is intact")
+	for name, cmd := range p.running {
+		require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
+		assert.NoError(t, cmd.Wait(), "%s must stop cleanly", name)
+		delete(p.running, name)
+	}
+}
