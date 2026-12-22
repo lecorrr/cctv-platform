@@ -10,6 +10,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"os/user"
@@ -23,12 +25,14 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/lecorrr/cctv-platform/internal/access"
+	"github.com/lecorrr/cctv-platform/internal/alert"
 	"github.com/lecorrr/cctv-platform/internal/audit"
 	"github.com/lecorrr/cctv-platform/internal/bus"
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
 	"github.com/lecorrr/cctv-platform/internal/operator"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/qdrant"
+	"github.com/lecorrr/cctv-platform/internal/sim"
 )
 
 type command struct {
@@ -41,9 +45,13 @@ var commands = []command{
 	{"user add", "-login NAME -role ROLE -groups A,B", "add a user; the password is read from the standard input", addUser},
 	{"user disable", "-login NAME", "disable a user and end their sessions", disableUser},
 	{"device add", "-name NAME -camera CAMERA=GROUP ...", "register a device with its cameras and print its key", addDevice},
+	{"device revoke", "-name NAME", "refuse a device from now on", revokeDevice},
+	{"device new-key", "-name NAME", "replace the key of a device, or bring a revoked one back, and print the key", replaceDeviceKey},
 	{"audit verify", "", "check that no audit record was changed or removed", verifyAudit},
 	{"dead-letters list", "", "show the messages that could not be processed", listDeadLetters},
 	{"dead-letters replay", "", "process them again, after the cause is fixed", replayDeadLetters},
+	{"demo", "", "register a made-up site for camsim and print its settings", demo},
+	{"health", "URL", "succeed when the URL answers 200; for container health checks", health},
 }
 
 func main() {
@@ -211,7 +219,7 @@ func addDevice(ctx context.Context, args []string) error {
 		return err
 	}
 	defer store.Close()
-	key := rand.Text() + rand.Text()
+	key := newDeviceKey()
 	ids, err := store.AddDevice(ctx, actor(), *name, key, cameras)
 	if err != nil {
 		return err
@@ -224,6 +232,41 @@ func addDevice(ctx context.Context, args []string) error {
 	out := json.NewEncoder(os.Stdout)
 	out.SetIndent("", "  ")
 	return out.Encode(map[string]any{"device": *name, "key": key, "cameras": byName})
+}
+
+func newDeviceKey() string { return rand.Text() + rand.Text() }
+
+func revokeDevice(ctx context.Context, args []string) error {
+	return changeDevice(ctx, "device revoke", args, func(store *postgres.Store, name string) error {
+		if err := store.RevokeDevice(ctx, actor(), name); err != nil {
+			return err
+		}
+		fmt.Println("revoked", name+", it is refused within 30 seconds")
+		return nil
+	})
+}
+
+func replaceDeviceKey(ctx context.Context, args []string) error {
+	return changeDevice(ctx, "device new-key", args, func(store *postgres.Store, name string) error {
+		key := newDeviceKey()
+		if err := store.ReplaceDeviceKey(ctx, actor(), name, key); err != nil {
+			return err
+		}
+		fmt.Println(key)
+		return nil
+	})
+}
+
+func changeDevice(ctx context.Context, command string, args []string, change func(*postgres.Store, string) error) error {
+	flags := flag.NewFlagSet(command, flag.ExitOnError)
+	name := flags.String("name", "", "")
+	_ = flags.Parse(args)
+	store, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return change(store, *name)
 }
 
 func verifyAudit(ctx context.Context, _ []string) error {
@@ -278,4 +321,82 @@ func replayDeadLetters(ctx context.Context, _ []string) error {
 	})
 	fmt.Println(count, "dead letters put back")
 	return err
+}
+
+// demo prints lines for the .env file: camsim takes the key and the cameras from there.
+func demo(ctx context.Context, _ []string) error {
+	store, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	var cameras []postgres.NewCamera
+	for _, group := range []string{"Bridge", "Station", "Ring road"} {
+		for i := range 4 {
+			cameras = append(cameras, postgres.NewCamera{Name: fmt.Sprintf("%s %d", group, i+1), Group: group})
+		}
+	}
+	key, password := newDeviceKey(), rand.Text()
+	ids, err := store.AddDevice(ctx, actor(), "demo server", key, cameras)
+	if err != nil {
+		return err
+	}
+	for login, role := range map[string]access.Role{"olena": access.Supervisor, "andrii": access.Operator, "iryna": access.Auditor} {
+		hash, err := operator.HashPassword(login, password)
+		if err != nil {
+			return err
+		}
+		groups := []string{"Bridge", "Station", "Ring road"}
+		if role == access.Operator {
+			groups = groups[:1]
+		}
+		if err := store.AddUser(ctx, actor(), postgres.NewUser{Login: login, PasswordHash: hash, Role: role, CameraGroups: groups}); err != nil {
+			return err
+		}
+	}
+	olena, err := store.SignInRecord(ctx, "olena")
+	if err != nil {
+		return err
+	}
+	// The simulator's busiest vehicles, so that alerts come within seconds.
+	for i, v := range sim.NewWorld(1, 5000, nil).Vehicles[:12] {
+		entry := postgres.NewWatchEntry{Plate: v.Plate, Reason: fmt.Sprintf("demo case %d-2026", i+1), Priority: alert.Normal}
+		if i%3 == 0 {
+			entry.Priority = alert.High
+		}
+		if _, err := store.AddWatchEntry(ctx, olena.User, "", entry); err != nil {
+			return err
+		}
+	}
+	texts := make([]string, len(ids))
+	for i, id := range ids {
+		texts[i] = id.String()
+	}
+	fmt.Printf("DEMO_DEVICE_KEY=%s\nDEMO_CAMERAS=%s\nDEMO_PASSWORD=%s\n", key, strings.Join(texts, ","), password)
+	return nil
+}
+
+func health(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return errors.New("health needs a URL")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, args[0], nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %s", resp.Status, body)
+	}
+	return nil
 }

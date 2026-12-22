@@ -1,0 +1,230 @@
+name: cctv-platform
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-program: &program
+  image: cctv-platform:${VERSION:?run make image}
+  pull_policy: never # built by "make image"
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [backend]
+  logging: *logging
+
+x-service: &service
+  <<: *program
+  restart: unless-stopped
+  mem_limit: 256m
+  depends_on:
+    setup:
+      condition: service_completed_successfully
+  healthcheck:
+    test: ["CMD", "cctvctl", "health", "http://127.0.0.1:9090/readyz"]
+    interval: 5s
+    timeout: 5s
+    retries: 12
+    start_period: 5s
+
+x-clickhouse: &clickhouse-access
+  CLICKHOUSE_ADDR: clickhouse:9000
+  CLICKHOUSE_USER: cctv
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?run make secrets}
+
+x-qdrant: &qdrant-access
+  QDRANT_HOST: qdrant
+  QDRANT_API_KEY: ${QDRANT_API_KEY:?run make secrets}
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: cctv
+      POSTGRES_USER: cctv_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make secrets}
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD:?run make secrets}
+      ALERTER_DB_PASSWORD: ${ALERTER_DB_PASSWORD:?run make secrets}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?run make secrets}
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./deploy/postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    networks: [backend]
+    healthcheck:
+      # Over TCP: while the image creates the database, its server listens on the socket only.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=cctv_owner", "--dbname=cctv"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    logging: *logging
+
+  nats:
+    image: nats:2.15.4-alpine
+    command: ["--config", "/etc/nats/nats.conf"]
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      NATS_SETUP_PASSWORD: ${NATS_SETUP_PASSWORD:?run make secrets}
+      NATS_INGEST_PASSWORD: ${NATS_INGEST_PASSWORD:?run make secrets}
+      NATS_INDEXER_PASSWORD: ${NATS_INDEXER_PASSWORD:?run make secrets}
+      NATS_ALERTER_PASSWORD: ${NATS_ALERTER_PASSWORD:?run make secrets}
+      NATS_API_PASSWORD: ${NATS_API_PASSWORD:?run make secrets}
+    volumes:
+      - nats:/data
+      - ./deploy/nats/nats.conf:/etc/nats/nats.conf:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8222/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8-alpine
+    restart: unless-stopped
+    mem_limit: 2g
+    ulimits:
+      nofile: 262144
+    environment:
+      CLICKHOUSE_DB: cctv
+      CLICKHOUSE_USER: cctv
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?run make secrets}
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ./deploy/clickhouse/small.xml:/etc/clickhouse-server/config.d/small.xml:ro
+    networks: [backend]
+    healthcheck:
+      # The client is in every variant of the image; wget is not. The variables are already set in the container.
+      test: ["CMD", "clickhouse-client", "--user=cctv", "--password=${CLICKHOUSE_PASSWORD:?run make secrets}", "--query=SELECT 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging: *logging
+
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?run make secrets}
+      QDRANT__TELEMETRY_DISABLED: "true"
+      QDRANT__LOG_LEVEL: WARN
+    volumes:
+      - qdrant:/qdrant/storage
+    networks: [backend]
+    healthcheck:
+      # The image has no HTTP client.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6334"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    logging: *logging
+
+  setup:
+    <<: *program
+    command: ["cctvctl", "setup"]
+    environment: &admin
+      <<: [*clickhouse-access, *qdrant-access]
+      DATABASE_URL: postgres://cctv_owner:${POSTGRES_PASSWORD}@postgres:5432/cctv
+      NATS_URL: nats://nats:4222
+      NATS_USER: setup
+      NATS_PASSWORD: ${NATS_SETUP_PASSWORD}
+      DETECTIONS_MAX_BYTES: ${DETECTIONS_MAX_BYTES}
+    depends_on:
+      postgres: { condition: service_healthy }
+      nats: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      qdrant: { condition: service_healthy }
+
+  ingest:
+    <<: *service
+    command: ["ingest"]
+    environment:
+      DATABASE_URL: postgres://cctv_ingest:${INGEST_DB_PASSWORD}@postgres:5432/cctv
+      NATS_URL: nats://nats:4222
+      NATS_USER: ingest
+      NATS_PASSWORD: ${NATS_INGEST_PASSWORD}
+    networks: [backend, edge]
+    ports:
+      - "${INGEST_BIND:?run make secrets}:8481:8080"
+
+  indexer:
+    <<: *service
+    command: ["indexer"]
+    environment:
+      <<: [*clickhouse-access, *qdrant-access]
+      NATS_URL: nats://nats:4222
+      NATS_USER: indexer
+      NATS_PASSWORD: ${NATS_INDEXER_PASSWORD}
+
+  alerter:
+    <<: *service
+    command: ["alerter"]
+    environment:
+      DATABASE_URL: postgres://cctv_alerter:${ALERTER_DB_PASSWORD}@postgres:5432/cctv
+      NATS_URL: nats://nats:4222
+      NATS_USER: alerter
+      NATS_PASSWORD: ${NATS_ALERTER_PASSWORD}
+
+  api:
+    <<: *service
+    command: ["api"]
+    # Checking a password takes 64 MB, up to four at a time.
+    mem_limit: 512m
+    environment:
+      <<: [*clickhouse-access, *qdrant-access]
+      DATABASE_URL: postgres://cctv_api:${API_DB_PASSWORD}@postgres:5432/cctv
+      NATS_URL: nats://nats:4222
+      NATS_USER: api
+      NATS_PASSWORD: ${NATS_API_PASSWORD}
+    networks: [backend, edge]
+    ports:
+      - "${API_BIND:?run make secrets}:8480:8080"
+
+  # docker compose run --rm ctl COMMAND
+  ctl:
+    <<: *program
+    profiles: [tools]
+    entrypoint: ["cctvctl"]
+    environment: *admin
+
+  # docker compose run --rm opcli COMMAND
+  opcli:
+    <<: *program
+    profiles: [tools]
+    entrypoint: ["opcli"]
+    environment:
+      API_URL: http://api:8080
+      LOGIN: ${LOGIN:-olena}
+      PASSWORD: ${DEMO_PASSWORD:-}
+      TZ: ${TZ:-Europe/Kyiv}
+
+  camsim:
+    <<: *service
+    command: ["camsim"]
+    profiles: [demo]
+    environment:
+      INGEST_URL: http://ingest:8080
+      DEVICE_KEY: ${DEMO_DEVICE_KEY:-}
+      CAMERAS: ${DEMO_CAMERAS:-}
+      RATE: ${DEMO_RATE:-20}
+    depends_on:
+      ingest: { condition: service_healthy }
+
+networks:
+  # The databases can be reached by the services only, and cannot reach out.
+  backend:
+    internal: true
+  edge:
+
+volumes:
+  postgres:
+  nats:
+  clickhouse:
+  qdrant:

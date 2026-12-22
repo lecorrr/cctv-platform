@@ -1,0 +1,40 @@
+# Databases for the integration tests and the benchmark. NATS runs inside the tests.
+name: cctv-platform-test
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    command: ["-c", "fsync=off", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_PASSWORD: test
+    tmpfs: /var/lib/postgresql
+    ports: ["127.0.0.1:18432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres"]
+      interval: 2s
+      retries: 40
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8-alpine
+    ulimits:
+      nofile: 262144
+    environment:
+      CLICKHOUSE_USER: test
+      CLICKHOUSE_PASSWORD: test
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports: ["127.0.0.1:19000:9000"]
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user=test", "--password=test", "--query=SELECT 1"]
+      interval: 2s
+      retries: 40
+
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    environment:
+      QDRANT__SERVICE__API_KEY: test-key
+      QDRANT__TELEMETRY_DISABLED: "true"
+    ports: ["127.0.0.1:16334:6334"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6334"]
+      interval: 2s
+      retries: 40

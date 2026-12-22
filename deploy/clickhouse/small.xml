@@ -1,0 +1,15 @@
+<!-- For one server that runs everything. ClickHouse's own journals would outgrow the detections of a small site. -->
+<clickhouse>
+    <logger>
+        <level>warning</level>
+        <console>1</console>
+    </logger>
+    <max_server_memory_usage>1610612736</max_server_memory_usage>
+    <mark_cache_size>134217728</mark_cache_size>
+    <asynchronous_metric_log remove="1"/>
+    <metric_log remove="1"/>
+    <text_log remove="1"/>
+    <trace_log remove="1"/>
+    <query_thread_log remove="1"/>
+    <processors_profile_log remove="1"/>
+</clickhouse>
