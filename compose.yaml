@@ -80,7 +80,7 @@ services:
       - ./deploy/nats/nats.conf:/etc/nats/nats.conf:ro
     networks: [backend]
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8222/healthz"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8222/healthz"]
       interval: 3s
       timeout: 3s
       retries: 20

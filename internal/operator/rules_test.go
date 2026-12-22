@@ -1,12 +1,18 @@
 package operator
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -82,5 +88,17 @@ func TestClientIP(t *testing.T) {
 			r := &http.Request{RemoteAddr: tc.peer, Header: http.Header{"X-Forwarded-For": tc.headers}}
 			assert.Equal(t, tc.want, clientIP(r, proxies))
 		})
+	}
+}
+
+func TestIsOutage(t *testing.T) {
+	for name, err := range map[string]error{
+		"a name that does not resolve": &net.DNSError{Err: "no such host"}, "a refused connection": &net.OpError{Op: "dial", Err: errors.New("refused")},
+		"no answer in time": context.DeadlineExceeded, "PostgreSQL shuts down": &pgconn.PgError{Code: "57P01"}, "a cut connection": io.ErrUnexpectedEOF,
+	} {
+		assert.True(t, isOutage(fmt.Errorf("search: %w", err)), name)
+	}
+	for name, err := range map[string]error{"a broken rule": &pgconn.PgError{Code: "23505"}, "a wrong query": &pgconn.PgError{Code: "42601"}, "anything else": errors.New("nil pointer")} {
+		assert.False(t, isOutage(fmt.Errorf("search: %w", err)), name)
 	}
 }

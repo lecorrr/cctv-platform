@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	middleware "github.com/oapi-codegen/nethttp-middleware"
@@ -227,11 +229,14 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 
 // isOutage tells a database that is away from a mistake in this program.
 func isOutage(err error) bool {
-	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return true
+	if _, ok := errors.AsType[net.Error](err); ok {
+		return true // cannot be reached, its name does not resolve, or it did not answer in time
 	}
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders) ||
-		grpcstatus.Code(err) == codes.Unavailable
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return strings.HasPrefix(pg.Code, "57P") || strings.HasPrefix(pg.Code, "53") // starts, stops or has no room
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || // stopped in the middle of an answer
+		errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders) || grpcstatus.Code(err) == codes.Unavailable
 }
 
 // recorder remembers what the metrics need. Its Unwrap lets the event stream flush through it.

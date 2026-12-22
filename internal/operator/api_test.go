@@ -380,12 +380,12 @@ func TestNothingIsSearchedWithoutAnAuditRecord(t *testing.T) {
 	}
 }
 
-func TestSearchDatabasesAreAway(t *testing.T) {
+func TestDatabasesAreAway(t *testing.T) {
 	i := install(t)
 	supervisor := i.signIn("supervisor")
 	i.raiseAlert(supervisor, "AA1234BB", i.north)
 	var err error
-	i.deps.Events, err = clickhouse.Open(clickhouse.Config{Addr: "127.0.0.1:1", Database: "none"})
+	i.deps.Events, err = clickhouse.Open(clickhouse.Config{Addr: "clickhouse.invalid:9000", Database: "none"})
 	require.NoError(t, err)
 	i.deps.Vectors, err = qdrant.Open(qdrant.Config{Host: "127.0.0.1", Port: 1, Collection: "none"})
 	require.NoError(t, err)
@@ -401,6 +401,13 @@ func TestSearchDatabasesAreAway(t *testing.T) {
 	status, answer := i.call(supervisor, "GET", "/v1/alerts", nil)
 	assert.Equal(t, http.StatusOK, status)
 	assert.Len(t, items(answer), 1, "alerts do not need the search databases")
+
+	i.deps.Store, err = postgres.Open(t.Context(), "postgres://nobody@127.0.0.1:1/none", "test")
+	require.NoError(t, err)
+	t.Cleanup(i.deps.Store.Close)
+	i.serve()
+	status, _ = i.call(supervisor, "GET", "/v1/alerts", nil)
+	assert.Equal(t, http.StatusServiceUnavailable, status)
 }
 
 func TestRequestsOutsideTheContract(t *testing.T) {

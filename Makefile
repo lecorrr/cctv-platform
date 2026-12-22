@@ -14,7 +14,7 @@ AGAINST ?= main
 help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-.PHONY: secrets image up demo alerts search audit smoke logs ps down destroy
+.PHONY: secrets image up demo alerts search audit smoke drill status logs ps down destroy
 secrets: ## create .env with random passwords, once
 	@deploy/secrets.sh
 
@@ -39,6 +39,12 @@ audit: ## show and verify the audit log
 
 smoke: ## check the running demo: an alert, a search, the audit log
 	@deploy/smoke.sh
+
+drill: ## take the databases of the running demo away one by one and check what still works
+	@deploy/drill.sh
+
+status: ## compare the stream with the search databases
+	@$(RUN) ctl status
 
 logs: ## follow the logs of the services
 	docker compose logs --follow --tail 50 ingest indexer alerter api

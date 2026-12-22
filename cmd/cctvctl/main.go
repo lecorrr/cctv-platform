@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -59,6 +60,7 @@ var commands = []command{
 }
 
 func main() {
+	slog.SetLogLoggerLevel(slog.LevelError) // the Qdrant client warns three times that there is no TLS, see the README
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	line := strings.Join(os.Args[1:], " ")
