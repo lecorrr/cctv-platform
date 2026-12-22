@@ -29,6 +29,8 @@ const (
 	UserAdded         Action = "user.add"
 	UserDisabled      Action = "user.disable"
 	DeviceAdded       Action = "device.add"
+	DeviceRevoked     Action = "device.revoke"
+	DeviceKeyReplaced Action = "device.replace_key"
 )
 
 type Entry struct {

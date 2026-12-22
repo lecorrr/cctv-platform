@@ -8,10 +8,13 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,14 +38,26 @@ type fixture struct {
 	nats    *testenv.NATS
 	handler http.Handler
 	camera  uuid.UUID
+	devices atomic.Pointer[[]postgres.Device]
+	loads   atomic.Int32
+}
+
+func (f *fixture) register(keys ...string) {
+	devices := make([]postgres.Device, len(keys))
+	for i, key := range keys {
+		devices[i] = postgres.Device{ID: uuid.New(), KeyHash: sha256.Sum256([]byte(key)), Cameras: []uuid.UUID{f.camera}}
+	}
+	f.devices.Store(&devices)
 }
 
 func start(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{nats: testenv.StartNATS(t), camera: uuid.New()}
 	f.nats.Setup()
+	f.register(key)
 	devices := ingest.NewDevices(func(context.Context) ([]postgres.Device, error) {
-		return []postgres.Device{{ID: uuid.New(), KeyHash: sha256.Sum256([]byte(key)), Cameras: []uuid.UUID{f.camera}}}, nil
+		f.loads.Add(1)
+		return *f.devices.Load(), nil
 	}, testenv.Logger(t))
 	go func() { _ = devices.Run(t.Context()) }()
 	require.Eventually(t, func() bool { return devices.Ready(t.Context()) == nil }, 5*time.Second, 5*time.Millisecond)
@@ -203,6 +218,24 @@ func TestOnlyKnownDevicesReport(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, f.report(t, wrong, body).Code, "%q", wrong)
 	}
 	assert.Empty(t, f.stored(t))
+}
+
+func TestADeviceReportsAsSoonAsItIsRegistered(t *testing.T) {
+	f := start(t)
+	body := object{"detections": []object{f.detection(nil)}}
+	require.Equal(t, http.StatusUnauthorized, f.report(t, "new-key", body).Code)
+	f.register(key, "new-key")
+	assert.Equal(t, http.StatusAccepted, f.report(t, "new-key", body).Code)
+}
+
+func TestWrongKeysDoNotLoadTheDatabase(t *testing.T) {
+	f := start(t)
+	var wg sync.WaitGroup
+	for i := range 200 {
+		wg.Go(func() { assert.Equal(t, http.StatusUnauthorized, f.report(t, fmt.Sprint("wrong-", i), object{}).Code) })
+	}
+	wg.Wait()
+	assert.LessOrEqual(t, f.loads.Load(), int32(3))
 }
 
 func TestNothingIsAcceptedThatIsNotStored(t *testing.T) {

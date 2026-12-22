@@ -124,3 +124,28 @@ func (s *Store) AddDevice(ctx context.Context, actor, name, key string, cameras 
 	}
 	return ids, nil
 }
+
+// RevokeDevice makes ingest refuse the device as soon as it reads the devices again.
+func (s *Store) RevokeDevice(ctx context.Context, actor, name string) error {
+	return s.changeDevice(ctx, audit.Entry{Actor: actor, Action: audit.DeviceRevoked, Object: name},
+		`UPDATE devices SET revoked_at = now() WHERE name = $1 AND revoked_at IS NULL`, name)
+}
+
+// ReplaceDeviceKey also brings a revoked device back.
+func (s *Store) ReplaceDeviceKey(ctx context.Context, actor, name, key string) error {
+	return s.changeDevice(ctx, audit.Entry{Actor: actor, Action: audit.DeviceKeyReplaced, Object: name},
+		`UPDATE devices SET key_hash = $2, revoked_at = NULL WHERE name = $1`, name, hashToken(key))
+}
+
+func (s *Store) changeDevice(ctx context.Context, entry audit.Entry, sql string, args ...any) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, sql, args...)
+		if err != nil {
+			return fmt.Errorf("change device: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("%w: no active device %s", ErrNotFound, entry.Object)
+		}
+		return appendAudit(ctx, tx, entry)
+	})
+}

@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -218,6 +219,34 @@ func TestUsersSeeOnlyTheirCameras(t *testing.T) {
 	cameras, err := s.api.VisibleCameras(t.Context(), s.petro.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []postgres.Camera{{ID: s.south, Name: "south 1", Group: "south"}}, cameras)
+}
+
+func TestDeviceKeysAreRevokedAndReplaced(t *testing.T) {
+	s := newSite(t)
+	keys := func() [][32]byte {
+		devices, err := s.owner.ActiveDevices(t.Context())
+		require.NoError(t, err)
+		hashes := make([][32]byte, len(devices))
+		for i, d := range devices {
+			hashes[i] = d.KeyHash
+		}
+		return hashes
+	}
+	require.Equal(t, [][32]byte{sha256.Sum256([]byte("key"))}, keys())
+
+	require.NoError(t, s.owner.RevokeDevice(t.Context(), "admin", "gate server"))
+	assert.Empty(t, keys())
+	assert.ErrorIs(t, s.owner.RevokeDevice(t.Context(), "admin", "gate server"), postgres.ErrNotFound)
+
+	require.NoError(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "gate server", "new key"))
+	assert.Equal(t, [][32]byte{sha256.Sum256([]byte("new key"))}, keys())
+	assert.ErrorIs(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "another server", "x"), postgres.ErrNotFound)
+
+	records, err := s.owner.AuditRecords(t.Context(), postgres.AuditFilter{Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	assert.Equal(t, audit.DeviceKeyReplaced, records[0].Action)
+	assert.Equal(t, audit.DeviceRevoked, records[1].Action)
 }
 
 func TestAPlateIsWatchedOnce(t *testing.T) {

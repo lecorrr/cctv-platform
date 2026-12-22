@@ -75,7 +75,7 @@ func Handler(devices *Devices, stream jetstream.JetStream, log *slog.Logger) htt
 			unavailable(w, err.Error())
 			return
 		}
-		d, ok := devices.find(key)
+		d, ok := devices.find(r.Context(), key)
 		if !ok {
 			service.NewProblem(http.StatusUnauthorized, "the device key is unknown or revoked").Write(w)
 			return

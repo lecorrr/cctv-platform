@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -13,7 +14,11 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 )
 
-const refreshDevices = 30 * time.Second
+const (
+	refreshDevices = 30 * time.Second
+	// However many wrong keys come in, the database is asked once a second.
+	minRefreshInterval = time.Second
+)
 
 type device struct {
 	id      uuid.UUID
@@ -25,6 +30,9 @@ type Devices struct {
 	load  func(context.Context) ([]postgres.Device, error)
 	log   *slog.Logger
 	byKey atomic.Pointer[map[[32]byte]device]
+
+	mu        sync.Mutex // held during a refresh
+	refreshed time.Time  // when the last refresh began, successful or not
 }
 
 func NewDevices(load func(context.Context) ([]postgres.Device, error), log *slog.Logger) *Devices {
@@ -33,9 +41,7 @@ func NewDevices(load func(context.Context) ([]postgres.Device, error), log *slog
 
 func (d *Devices) Run(ctx context.Context) error {
 	for {
-		if err := d.refresh(ctx); err != nil && ctx.Err() == nil {
-			d.log.Warn("cannot read the devices, keeping the last known ones", "error", err)
-		}
+		d.refresh(ctx, time.Now())
 		wait := refreshDevices
 		if d.byKey.Load() == nil {
 			wait = time.Second
@@ -48,12 +54,23 @@ func (d *Devices) Run(ctx context.Context) error {
 	}
 }
 
-func (d *Devices) refresh(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+// refresh reads the devices again, unless another call has done so since the given time.
+func (d *Devices) refresh(ctx context.Context, since time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.refreshed.After(since) {
+		return
+	}
+	time.Sleep(time.Until(d.refreshed.Add(minRefreshInterval)))
+	d.refreshed = time.Now()
+	loading, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	devices, err := d.load(ctx)
+	devices, err := d.load(loading)
 	if err != nil {
-		return err
+		if ctx.Err() == nil {
+			d.log.Warn("cannot read the devices, keeping the last known ones", "error", err)
+		}
+		return
 	}
 	byKey := make(map[[32]byte]device, len(devices))
 	for _, known := range devices {
@@ -64,7 +81,6 @@ func (d *Devices) refresh(ctx context.Context) error {
 		byKey[known.KeyHash] = device{id: known.ID, cameras: cameras}
 	}
 	d.byKey.Store(&byKey)
-	return nil
 }
 
 // Ready fails until the devices were read once.
@@ -75,11 +91,14 @@ func (d *Devices) Ready(context.Context) error {
 	return nil
 }
 
-func (d *Devices) find(key string) (device, bool) {
-	byKey := d.byKey.Load()
-	if byKey == nil {
-		return device{}, false
+// find needs devices that are Ready.
+func (d *Devices) find(ctx context.Context, key string) (device, bool) {
+	asked, hash := time.Now(), sha256.Sum256([]byte(key))
+	if found, ok := (*d.byKey.Load())[hash]; ok {
+		return found, true
 	}
-	found, ok := (*byKey)[sha256.Sum256([]byte(key))]
+	// The device may have been registered a moment ago. Others wait for this refresh, so it outlives the request.
+	d.refresh(context.WithoutCancel(ctx), asked)
+	found, ok := (*d.byKey.Load())[hash]
 	return found, ok
 }
