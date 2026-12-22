@@ -422,8 +422,8 @@ func TestAlertsWithoutVideo(t *testing.T) {
 	assert.Nil(t, s.alert(id).VideoState, "the camera has none")
 
 	require.NoError(t, s.db.Exec(`UPDATE camera_streams SET connected_at = now()`))
-	id, _ = s.raise("gate", "AA0002AA", time.Hour)
-	assert.Nil(t, s.alert(id).VideoState, "the camera had none then")
+	id, _ = s.raise("gate", "AA0002AA", 15*time.Second)
+	assert.Nil(t, s.alert(id).VideoState, "the camera had none then, and what came afterwards does not show the vehicle")
 
 	err := s.videos.Plan(t.Context(), []alert.Raised{{ID: uuid.New(), CameraID: s.ids["gate"], SeenAt: time.Now()}})
 	require.ErrorIs(t, err, postgres.ErrRefused, "there is no such alert")

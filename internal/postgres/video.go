@@ -69,18 +69,18 @@ func (s *Store) SaveStreamStates(ctx context.Context, states []StreamState) erro
 func (s *Store) PlanVideos(ctx context.Context, alerts []alert.Raised) error {
 	n := len(alerts)
 	ids, cameras := make([]uuid.UUID, n), make([]uuid.UUID, n)
-	from, to, ready := make([]time.Time, n), make([]time.Time, n), make([]time.Time, n)
+	seen, from, to, ready := make([]time.Time, n), make([]time.Time, n), make([]time.Time, n), make([]time.Time, n)
 	for i, a := range alerts {
 		span := video.Around(a.SeenAt)
-		ids[i], cameras[i], from[i], to[i], ready[i] = a.ID, a.CameraID, span.From, span.To, span.ReadyAt()
+		ids[i], cameras[i], seen[i], from[i], to[i], ready[i] = a.ID, a.CameraID, a.SeenAt, span.From, span.To, span.ReadyAt()
 	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO alert_videos (alert_id, camera_id, starts_at, ends_at, next_try_at)
 		SELECT n.alert_id, n.camera_id, n.starts_at, n.ends_at, n.ready_at
-		FROM unnest($1::uuid[], $2::uuid[], $3::timestamptz[], $4::timestamptz[], $5::timestamptz[])
-		     n (alert_id, camera_id, starts_at, ends_at, ready_at)
-		JOIN camera_streams s ON s.camera_id = n.camera_id AND s.connected_at < n.ends_at
-		ON CONFLICT (alert_id) DO NOTHING`, ids, cameras, from, to, ready)
+		FROM unnest($1::uuid[], $2::uuid[], $3::timestamptz[], $4::timestamptz[], $5::timestamptz[], $6::timestamptz[])
+		     n (alert_id, camera_id, seen_at, starts_at, ends_at, ready_at)
+		JOIN camera_streams s ON s.camera_id = n.camera_id AND s.connected_at <= n.seen_at
+		ON CONFLICT (alert_id) DO NOTHING`, ids, cameras, seen, from, to, ready)
 	if err != nil {
 		return markRefused(fmt.Errorf("plan videos: %w", err))
 	}

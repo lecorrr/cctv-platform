@@ -13,8 +13,9 @@ then somebody asks what the camera saw and whether the file is the one from that
   the file apart from the recordings, whose deletion does not touch it.
 - An alert says `pending`, `stored` or `missing` for its video. `missing` is an answer: the camera was
   away. Operators hear of it over the same stream as of the alert.
-- When the camera dropped out in between, the piece with the sighting is kept, after waiting 45
-  seconds for the rest. The times say which part it is.
+- When the camera dropped out in between, the piece with the sighting is kept, or else the one next to
+  it, after waiting 45 seconds for the rest. The times say which part it is. An alert from before the
+  camera was connected has no video.
 - The row for the wanted video is written before anything is cut, and taken for half a minute at a
   time. A recorder that is killed leaves its work to the next one.
 - A file gets its name after it was checked and written to the disk. Its SHA-256 goes into the audit
