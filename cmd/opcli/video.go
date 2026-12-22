@@ -58,6 +58,9 @@ func alertVideo(ctx context.Context, c *client, args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "%s at %s, first seen %s\n", a.PlateWatched, a.Camera.Name, a.FirstSeenAt.Local().Format("2006-01-02 15:04:05.0"))
+	if !showsSighting(a) {
+		fmt.Fprintln(os.Stderr, "the camera was away at that moment, and this is the nearest part of the recording")
+	}
 	fmt.Fprintf(os.Stderr, "video from %s to %s\n", a.Video.StartsAt.Local().Format(exact), a.Video.EndsAt.Local().Format(exact))
 	hash := sha256.New()
 	if err := c.download(ctx, http.MethodGet, "/v1/alerts/"+a.Id.String()+"/video", nil, io.MultiWriter(os.Stdout, hash)); err != nil {
@@ -70,7 +73,11 @@ func alertVideo(ctx context.Context, c *client, args []string) error {
 	return nil
 }
 
-// findVideo returns the alert, or the newest one with a video, when its video is stored.
+func showsSighting(a operatorapi.Alert) bool {
+	return !a.FirstSeenAt.Before(a.Video.StartsAt) && a.FirstSeenAt.Before(a.Video.EndsAt)
+}
+
+// findVideo returns the alert, or the newest one whose video shows the sighting, when that video is stored.
 func findVideo(ctx context.Context, c *client, id string, until time.Time) (operatorapi.Alert, error) {
 	stored := func(a operatorapi.Alert) bool { return a.Video != nil && a.Video.State == operatorapi.Stored }
 	for {
@@ -92,7 +99,7 @@ func findVideo(ctx context.Context, c *client, id string, until time.Time) (oper
 			if err := c.call(ctx, http.MethodGet, "/v1/alerts?limit=200", nil, &page); err != nil {
 				return operatorapi.Alert{}, err
 			}
-			if i := slices.IndexFunc(page.Items, stored); i >= 0 {
+			if i := slices.IndexFunc(page.Items, func(a operatorapi.Alert) bool { return stored(a) && showsSighting(a) }); i >= 0 {
 				return page.Items[i], nil
 			}
 		}
