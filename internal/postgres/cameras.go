@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -93,9 +94,12 @@ type NewCamera struct {
 	Group string
 }
 
-// AddDevice registers a device with its cameras and creates the groups that do not exist yet.
-// It returns the ids of the cameras in the order given.
-func (s *Store) AddDevice(ctx context.Context, actor, name, key string, cameras []NewCamera) ([]uuid.UUID, error) {
+// ErrTooManyCameras means that a change would bring the active cameras above the limit.
+var ErrTooManyCameras = errors.New("too many cameras")
+
+// AddDevice registers a device with its cameras and creates the groups that do not exist yet. The limit is for all
+// cameras of the installation. It returns the ids of the cameras in the order given.
+func (s *Store) AddDevice(ctx context.Context, actor, name, key string, cameras []NewCamera, limit int) ([]uuid.UUID, error) {
 	ids := make([]uuid.UUID, 0, len(cameras))
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var deviceID uuid.UUID
@@ -122,8 +126,12 @@ func (s *Store) AddDevice(ctx context.Context, actor, name, key string, cameras 
 			}
 			ids = append(ids, id)
 		}
-		return appendAudit(ctx, tx, audit.Entry{Actor: actor, Action: audit.DeviceAdded, Object: name,
+		err = appendAudit(ctx, tx, audit.Entry{Actor: actor, Action: audit.DeviceAdded, Object: name,
 			Details: audit.Details("cameras", len(cameras))})
+		if err != nil {
+			return err
+		}
+		return checkCameraLimit(ctx, tx, limit)
 	})
 	if err != nil {
 		return nil, err
@@ -137,21 +145,48 @@ func (s *Store) RevokeDevice(ctx context.Context, actor, name string) error {
 		`UPDATE devices SET revoked_at = now() WHERE name = $1 AND revoked_at IS NULL`, name)
 }
 
-// ReplaceDeviceKey also brings a revoked device back.
+// ReplaceDeviceKey changes the key of an active device.
 func (s *Store) ReplaceDeviceKey(ctx context.Context, actor, name, key string) error {
 	return s.changeDevice(ctx, audit.Entry{Actor: actor, Action: audit.DeviceKeyReplaced, Object: name},
-		`UPDATE devices SET key_hash = $2, revoked_at = NULL WHERE name = $1`, name, hashToken(key))
+		`UPDATE devices SET key_hash = $2 WHERE name = $1 AND revoked_at IS NULL`, name, hashToken(key))
+}
+
+// RestoreDevice brings a revoked device back with a new key. Its cameras count again.
+func (s *Store) RestoreDevice(ctx context.Context, actor, name, key string, limit int) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		err := changeDevice(ctx, tx, audit.Entry{Actor: actor, Action: audit.DeviceRestored, Object: name},
+			`UPDATE devices SET key_hash = $2, revoked_at = NULL WHERE name = $1 AND revoked_at IS NOT NULL`, name, hashToken(key))
+		if err != nil {
+			return err
+		}
+		return checkCameraLimit(ctx, tx, limit)
+	})
 }
 
 func (s *Store) changeDevice(ctx context.Context, entry audit.Entry, sql string, args ...any) error {
-	return s.inTx(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, sql, args...)
-		if err != nil {
-			return fmt.Errorf("change device: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return fmt.Errorf("%w: no active device %s", ErrNotFound, entry.Object)
-		}
-		return appendAudit(ctx, tx, entry)
-	})
+	return s.inTx(ctx, func(tx pgx.Tx) error { return changeDevice(ctx, tx, entry, sql, args...) })
+}
+
+func changeDevice(ctx context.Context, tx pgx.Tx, entry audit.Entry, sql string, args ...any) error {
+	tag, err := tx.Exec(ctx, sql, args...)
+	if err != nil {
+		return fmt.Errorf("change device: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: no such device %s", ErrNotFound, entry.Object)
+	}
+	return appendAudit(ctx, tx, entry)
+}
+
+// checkCameraLimit goes after the audit record: whoever writes one holds the lock of the chain until the commit, so two
+// changes cannot both take the last free place.
+func checkCameraLimit(ctx context.Context, tx pgx.Tx, limit int) error {
+	usage, err := readUsage(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if usage.Cameras > limit {
+		return fmt.Errorf("%w: it would be %d, and the limit is %d", ErrTooManyCameras, usage.Cameras, limit)
+	}
+	return nil
 }

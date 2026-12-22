@@ -50,11 +50,15 @@ var commands = []command{
 	{"user disable", "-login NAME", "disable a user and end their sessions", disableUser},
 	{"device add", "-name NAME -camera CAMERA=GROUP ...", "register a device with its cameras and print its key", addDevice},
 	{"device revoke", "-name NAME", "refuse a device from now on", revokeDevice},
-	{"device new-key", "-name NAME", "replace the key of a device, or bring a revoked one back, and print the key", replaceDeviceKey},
+	{"device new-key", "-name NAME", "replace the key of a device and print the new one", replaceDeviceKey},
+	{"device restore", "-name NAME", "bring a revoked device back and print its new key", restoreDevice},
 	{"camera discover", "[-wait 3s]", "find cameras on the network through ONVIF", discoverCameras},
 	{"camera connect", "-camera NAME -onvif ADDRESS|-rtsp URL -user USER", "record a camera; it asks for the camera's password", connectCamera},
 	{"camera disconnect", "-camera NAME", "stop recording a camera", disconnectCamera},
 	{"camera list", "", "show the cameras and whether they are recorded", listCameras},
+	{"licence request", "", "print what the vendor needs to issue a licence", requestLicence},
+	{"licence install", "< FILE", "install a licence", installLicence},
+	{"licence show", "", "show what this installation is licensed for", showLicence},
 	{"audit verify", "", "check that no audit record was changed or removed", verifyAudit},
 	{"videos verify", "", "check that the videos of alerts are the ones that were stored", verifyVideos},
 	{"reindex", "events|vectors", "fill ClickHouse or Qdrant again from the detections in the stream", reindex},
@@ -134,6 +138,14 @@ func setup(ctx context.Context, _ []string) error {
 		return err
 	}
 	if err := postgres.Migrate(ctx, cfg.Database.URL); err != nil {
+		return err
+	}
+	store, err := postgres.Open(ctx, cfg.Database.URL, "cctvctl")
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if err := store.EnsureInstallation(ctx, actor()); err != nil {
 		return err
 	}
 	fmt.Println("PostgreSQL is up to date")
@@ -265,8 +277,12 @@ func addDevice(ctx context.Context, args []string) error {
 		return err
 	}
 	defer store.Close()
+	limit, err := cameraLimit(ctx, store)
+	if err != nil {
+		return err
+	}
 	key := newDeviceKey()
-	ids, err := store.AddDevice(ctx, actor(), *name, key, cameras)
+	ids, err := store.AddDevice(ctx, actor(), *name, key, cameras, limit)
 	if err != nil {
 		return err
 	}
@@ -296,6 +312,21 @@ func replaceDeviceKey(ctx context.Context, args []string) error {
 	return changeDevice(ctx, "device new-key", args, func(store *postgres.Store, name string) error {
 		key := newDeviceKey()
 		if err := store.ReplaceDeviceKey(ctx, actor(), name, key); err != nil {
+			return err
+		}
+		fmt.Println(key)
+		return nil
+	})
+}
+
+func restoreDevice(ctx context.Context, args []string) error {
+	return changeDevice(ctx, "device restore", args, func(store *postgres.Store, name string) error {
+		limit, err := cameraLimit(ctx, store)
+		if err != nil {
+			return err
+		}
+		key := newDeviceKey()
+		if err := store.RestoreDevice(ctx, actor(), name, key, limit); err != nil {
 			return err
 		}
 		fmt.Println(key)
@@ -361,7 +392,11 @@ func status(ctx context.Context, _ []string) error {
 	if noVideos == nil {
 		fmt.Printf("%d videos of alerts, %d still to come, %d without a recording\n", videos[alert.VideoStored], videos[alert.VideoPending], videos[alert.VideoMissing])
 	}
-	return errors.Join(noRows, noVectors, noVideos)
+	view, noLicence := readLicence(ctx, store)
+	if noLicence == nil {
+		fmt.Println("licence:", describeLicence(view))
+	}
+	return errors.Join(noRows, noVectors, noVideos, noLicence)
 }
 
 func number(count uint64, err error) string {
@@ -430,8 +465,12 @@ func demo(ctx context.Context, _ []string) error {
 	for _, c := range sim.Cameras() {
 		cameras = append(cameras, postgres.NewCamera{Name: c.Name, Group: c.Group})
 	}
+	limit, err := cameraLimit(ctx, store)
+	if err != nil {
+		return err
+	}
 	key, password := newDeviceKey(), rand.Text()
-	ids, err := store.AddDevice(ctx, actor(), "demo server", key, cameras)
+	ids, err := store.AddDevice(ctx, actor(), "demo server", key, cameras, limit)
 	if err != nil {
 		return err
 	}

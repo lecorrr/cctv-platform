@@ -9,6 +9,8 @@ import (
 
 	"github.com/lecorrr/cctv-platform/internal/bus"
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
+	"github.com/lecorrr/cctv-platform/internal/licence"
+	"github.com/lecorrr/cctv-platform/internal/licensing"
 	"github.com/lecorrr/cctv-platform/internal/mediamtx"
 	"github.com/lecorrr/cctv-platform/internal/operator"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
@@ -58,10 +60,15 @@ func setup(s *service.Service, cfg config) error {
 	if err != nil {
 		return err
 	}
+	vendor, err := licence.VendorKeys()
+	if err != nil {
+		return err
+	}
+	standing := licensing.NewKeeper(store, vendor, s.Log)
 	outbox := relay.New(store, js, s.Log)
 	deps := operator.Dependencies{
 		Store: store, Events: events, Vectors: vectors, NATS: nc, Stream: js, Announce: outbox.Wake,
-		Videos: videos, Recordings: mediamtx.NewRecordings(cfg.PlaybackURL, cfg.Media),
+		Videos: videos, Recordings: mediamtx.NewRecordings(cfg.PlaybackURL, cfg.Media), Licence: standing,
 		TrustedProxies: cfg.TrustedProxies, Log: s.Log,
 	}
 	handler, err := operator.Handler(deps)
@@ -70,6 +77,7 @@ func setup(s *service.Service, cfg config) error {
 	}
 	s.Needs("postgres", store.Ping)
 	s.Needs("nats", func(context.Context) error { return bus.Ping(nc) })
+	s.Go("licence", standing.Run)
 	s.Go("outbox", outbox.Run)
 	s.Go("audit head", func(ctx context.Context) error { return operator.KeepAuditHead(ctx, deps) })
 	return s.ServeHTTP("api", cfg.Addr, handler)

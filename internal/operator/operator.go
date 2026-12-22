@@ -29,6 +29,8 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/audit"
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
 	"github.com/lecorrr/cctv-platform/internal/gen/operatorapi"
+	"github.com/lecorrr/cctv-platform/internal/licence"
+	"github.com/lecorrr/cctv-platform/internal/licensing"
 	"github.com/lecorrr/cctv-platform/internal/mediamtx"
 	"github.com/lecorrr/cctv-platform/internal/plate"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
@@ -57,6 +59,7 @@ type Dependencies struct {
 	// The videos of alerts, and the recordings that they are cut from.
 	Videos     *videofiles.Dir
 	Recordings *mediamtx.Recordings
+	Licence    *licensing.Keeper
 	NATS       *nats.Conn
 	Stream     jetstream.JetStream
 	// Called after a change was committed with a message in the outbox.
@@ -73,7 +76,13 @@ type server struct {
 }
 
 // Everybody who is signed in may use these.
-var openOperations = map[string]bool{"DeleteCurrentSession": true, "GetCurrentUser": true}
+var openOperations = map[string]bool{"DeleteCurrentSession": true, "GetCurrentUser": true, "GetLicence": true}
+
+// What the licence has to cover, beside the permission of the user.
+var licensed = map[string]func(licence.Standing) error{
+	"SearchDetections":      licence.Standing.AllowsSearch,
+	"SearchSimilarVehicles": func(s licence.Standing) error { return s.Allows(licence.AppearanceSearch) },
+}
 
 var permissions = map[string]access.Permission{
 	"ListCameras":           access.ReadCameras,
@@ -191,6 +200,15 @@ func (s *server) authorize(next operatorapi.StrictHandlerFunc, operation string)
 				return nil, err
 			}
 		}
+		if covered, ok := licensed[operation]; ok {
+			view, err := s.Licence.Current(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if err := covered(view.Standing); err != nil {
+				return nil, err
+			}
+		}
 		return next(ctx, w, r, request)
 	}
 }
@@ -224,7 +242,7 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, errNoSession), errors.Is(err, errBadCredentials):
 		status, detail = http.StatusUnauthorized, err.Error()
-	case errors.Is(err, errForbidden):
+	case errors.Is(err, errForbidden), errors.Is(err, licence.ErrNotCovered):
 		status, detail = http.StatusForbidden, err.Error()
 	case errors.Is(err, postgres.ErrNotFound), errors.Is(err, qdrant.ErrNotFound), errors.Is(err, errNoVideo):
 		status, detail = http.StatusNotFound, err.Error()

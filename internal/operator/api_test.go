@@ -29,6 +29,8 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
 	"github.com/lecorrr/cctv-platform/internal/detection"
 	"github.com/lecorrr/cctv-platform/internal/gen/operatorapi"
+	"github.com/lecorrr/cctv-platform/internal/licence"
+	"github.com/lecorrr/cctv-platform/internal/licensing"
 	"github.com/lecorrr/cctv-platform/internal/operator"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/qdrant"
@@ -49,6 +51,7 @@ type installation struct {
 	vectors      *qdrant.Index
 	deps         operator.Dependencies
 	router       routers.Router
+	vendor       licence.SigningKey
 	north, south uuid.UUID
 }
 
@@ -59,8 +62,9 @@ func install(t *testing.T) *installation {
 	i.owner, err = postgres.Open(t.Context(), i.db.OwnerURL(), "test")
 	require.NoError(t, err)
 	t.Cleanup(i.owner.Close)
+	require.NoError(t, i.owner.EnsureInstallation(t.Context(), "setup"))
 	i.alerter = i.db.Store("cctv_alerter")
-	cameras, err := i.owner.AddDevice(t.Context(), "setup", "server", "key", []postgres.NewCamera{{Name: "north 1", Group: "north"}, {Name: "south 1", Group: "south"}})
+	cameras, err := i.owner.AddDevice(t.Context(), "setup", "server", "key", []postgres.NewCamera{{Name: "north 1", Group: "north"}, {Name: "south 1", Group: "south"}}, 10)
 	require.NoError(t, err)
 	i.north, i.south = cameras[0], cameras[1]
 	hash, err := operator.HashPassword("nobody", password)
@@ -87,6 +91,9 @@ func install(t *testing.T) *installation {
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); _ = outbox.Run(ctx) }()
 	i.deps = operator.Dependencies{Store: store, Events: i.events, Vectors: i.vectors, NATS: nc, Stream: js, Announce: outbox.Wake, Log: testenv.Logger(t)}
+	i.vendor, err = licence.NewSigningKey("test")
+	require.NoError(t, err)
+	i.readLicence()
 	t.Cleanup(func() { cancel(); <-stopped })
 	i.serve()
 
@@ -96,6 +103,14 @@ func install(t *testing.T) *installation {
 	i.router, err = gorillamux.NewRouter(spec)
 	require.NoError(t, err)
 	return i
+}
+
+// readLicence is what the API does once a minute.
+func (i *installation) readLicence() {
+	i.t.Helper()
+	keys, err := licence.ParseKeys(i.vendor.Public())
+	require.NoError(i.t, err)
+	i.deps.Licence = licensing.NewKeeper(i.deps.Store, keys, testenv.Logger(i.t))
 }
 
 // serve starts the API with the current dependencies.
@@ -223,6 +238,7 @@ func TestRoles(t *testing.T) {
 		allowed      string
 	}{
 		{"GET", "/v1/sessions/current", nil, "operator analyst supervisor auditor"},
+		{"GET", "/v1/licence", nil, "operator analyst supervisor auditor"},
 		{"GET", "/v1/cameras", nil, "operator analyst supervisor"},
 		{"GET", recordings + "?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z", nil, "analyst supervisor"},
 		{"POST", recordings + "/playback", playback(server.from), "analyst supervisor"},

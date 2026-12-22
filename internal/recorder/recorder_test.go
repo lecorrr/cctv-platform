@@ -137,7 +137,7 @@ func newSite(t *testing.T, cameras ...string) *site {
 	for _, name := range cameras {
 		registered = append(registered, postgres.NewCamera{Name: name, Group: "all"})
 	}
-	ids, err := s.owner.AddDevice(t.Context(), "setup", "server", "key", registered)
+	ids, err := s.owner.AddDevice(t.Context(), "setup", "server", "key", registered, 10)
 	require.NoError(t, err)
 	for i, name := range cameras {
 		s.ids[name] = ids[i]

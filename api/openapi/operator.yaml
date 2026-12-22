@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Operator API
-  version: 1.1.0
+  version: 1.2.0
   description: >
     Alerts with their video, the plate watchlist, searches and recordings for operators and analysts, and the
     audit log for auditors.
@@ -12,6 +12,7 @@ security:
   - session: []
 tags:
   - name: sessions
+  - name: licence
   - name: cameras
   - name: recordings
   - name: watchlist
@@ -61,6 +62,20 @@ paths:
       responses:
         "204":
           description: The session has ended
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/licence:
+    get:
+      tags: [licence]
+      operationId: getLicence
+      summary: What this installation is licensed for
+      responses:
+        "200":
+          description: How it stands now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Licence"
         default:
           $ref: "#/components/responses/Problem"
   /v1/cameras:
@@ -542,6 +557,46 @@ components:
           type: string
         video:
           $ref: "#/components/schemas/CameraVideo"
+    Licence:
+      type: object
+      required: [state, installation, features, cameras]
+      properties:
+        state:
+          type: string
+          enum: [trial, valid, grace, ended]
+          description: >
+            In the time of grace nothing stops, but no camera can be added. When it has ended, the searches
+            stop; alerts, their videos, recording and the audit log go on.
+        until:
+          type: string
+          format: date-time
+          description: When this state ends. Absent when it has ended.
+        customer:
+          type: string
+        last_day:
+          type: string
+          format: date
+          description: The last day that the licence covers
+        installation:
+          type: string
+          format: uuid
+        features:
+          type: array
+          description: >
+            What can be used now, of search, appearance-search and video. Newer versions may have more.
+          items:
+            type: string
+        cameras:
+          type: object
+          required: [used, covered]
+          properties:
+            used:
+              type: integer
+            covered:
+              type: integer
+        problem:
+          type: string
+          description: Why the licence that is installed does not count
     CameraVideo:
       type: object
       description: Absent for a camera that only reports detections

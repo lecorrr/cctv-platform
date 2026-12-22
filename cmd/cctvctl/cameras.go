@@ -13,6 +13,7 @@ import (
 	"github.com/caarlos0/env/v11"
 	"github.com/google/uuid"
 
+	"github.com/lecorrr/cctv-platform/internal/licence"
 	"github.com/lecorrr/cctv-platform/internal/onvif"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/sealed"
@@ -71,6 +72,13 @@ func connectCamera(ctx context.Context, args []string) error {
 		return err
 	}
 	defer store.Close()
+	view, err := readLicence(ctx, store)
+	if err != nil {
+		return err
+	}
+	if err := view.Allows(licence.Video); err != nil {
+		return err
+	}
 	if err := saveStream(ctx, store, key, *camera, source, *user, password); err != nil {
 		return err
 	}

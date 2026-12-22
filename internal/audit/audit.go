@@ -34,8 +34,12 @@ const (
 	DeviceAdded       Action = "device.add"
 	DeviceRevoked     Action = "device.revoke"
 	DeviceKeyReplaced Action = "device.replace_key"
+	DeviceRestored    Action = "device.restore"
 	CameraConnected   Action = "camera.connect"
 	CameraRemoved     Action = "camera.disconnect"
+	// InstallationMade is written once, when the platform is set up. The trial counts from it.
+	InstallationMade Action = "installation.create"
+	LicenceInstalled Action = "licence.install"
 )
 
 type Entry struct {

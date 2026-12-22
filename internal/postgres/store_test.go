@@ -44,7 +44,7 @@ func newSite(t *testing.T) *site {
 	s := &site{db: db, owner: owner, api: db.Store("cctv_api"), alerter: db.Store("cctv_alerter")}
 	cameras, err := owner.AddDevice(t.Context(), "setup", "gate server", "key", []postgres.NewCamera{
 		{Name: "north 1", Group: "north"}, {Name: "south 1", Group: "south"},
-	})
+	}, 10)
 	require.NoError(t, err)
 	s.north, s.south = cameras[0], cameras[1]
 	s.olena = s.addUser(t, "olena", access.Supervisor, "north")
@@ -237,16 +237,22 @@ func TestDeviceKeysAreRevokedAndReplaced(t *testing.T) {
 	require.NoError(t, s.owner.RevokeDevice(t.Context(), "admin", "gate server"))
 	assert.Empty(t, keys())
 	require.ErrorIs(t, s.owner.RevokeDevice(t.Context(), "admin", "gate server"), postgres.ErrNotFound)
+	require.ErrorIs(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "gate server", "x"), postgres.ErrNotFound, "a new key does not bring it back")
 
-	require.NoError(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "gate server", "new key"))
+	require.NoError(t, s.owner.RestoreDevice(t.Context(), "admin", "gate server", "new key", 10))
 	assert.Equal(t, [][32]byte{sha256.Sum256([]byte("new key"))}, keys())
+	require.ErrorIs(t, s.owner.RestoreDevice(t.Context(), "admin", "gate server", "x", 10), postgres.ErrNotFound, "it is active")
+	require.NoError(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "gate server", "newer key"))
+	assert.Equal(t, [][32]byte{sha256.Sum256([]byte("newer key"))}, keys())
 	require.ErrorIs(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "another server", "x"), postgres.ErrNotFound)
 
-	records, err := s.owner.AuditRecords(t.Context(), postgres.AuditFilter{Limit: 2})
+	records, err := s.owner.AuditRecords(t.Context(), postgres.AuditFilter{Limit: 3})
 	require.NoError(t, err)
-	require.Len(t, records, 2)
-	assert.Equal(t, audit.DeviceKeyReplaced, records[0].Action)
-	assert.Equal(t, audit.DeviceRevoked, records[1].Action)
+	var actions []audit.Action
+	for _, r := range records {
+		actions = append(actions, r.Action)
+	}
+	assert.Equal(t, []audit.Action{audit.DeviceKeyReplaced, audit.DeviceRestored, audit.DeviceRevoked}, actions)
 }
 
 func TestAPlateIsWatchedOnce(t *testing.T) {
@@ -415,6 +421,6 @@ func TestEachServiceHasOnlyItsRights(t *testing.T) {
 	assert.True(t, denied(err), "the alerter reads users: %v", err)
 	err = s.api.DisableUser(t.Context(), "api", "olena")
 	assert.True(t, denied(err), "the API disables users: %v", err)
-	_, err = s.api.AddDevice(t.Context(), "api", "rogue", "key", nil)
+	_, err = s.api.AddDevice(t.Context(), "api", "rogue", "key", nil, 10)
 	assert.True(t, denied(err), "the API adds devices: %v", err)
 }
