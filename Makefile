@@ -37,10 +37,8 @@ search: ## search detections: PLATE=AA1234BB MATCH=exact|pattern|similar
 audit: ## show and verify the audit log
 	@$(RUN) opcli audit
 
-smoke: ## check the running demo: alerts, a search, the audit log
-	timeout 120 $(RUN) opcli alerts -count 3
-	$(RUN) opcli search -plate '*A*' -match pattern -reason 'smoke test of the stack' | grep -v '^0 detections'
-	LOGIN=iryna $(RUN) opcli audit | grep 'the chain is intact'
+smoke: ## check the running demo: an alert, a search, the audit log
+	@deploy/smoke.sh
 
 logs: ## follow the logs of the services
 	docker compose logs --follow --tail 50 ingest indexer alerter api

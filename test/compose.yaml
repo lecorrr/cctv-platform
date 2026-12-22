@@ -21,10 +21,9 @@ services:
     environment:
       CLICKHOUSE_USER: test
       CLICKHOUSE_PASSWORD: test
-      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     ports: ["127.0.0.1:19000:9000"]
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--user=test", "--password=test", "--query=SELECT 1"]
+      test: ["CMD", "clickhouse-client", "--host=clickhouse", "--user=test", "--password=test", "--query=SELECT 1"]
       interval: 2s
       retries: 40
 

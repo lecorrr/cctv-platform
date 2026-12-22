@@ -100,8 +100,8 @@ services:
       - ./deploy/clickhouse/small.xml:/etc/clickhouse-server/config.d/small.xml:ro
     networks: [backend]
     healthcheck:
-      # The client is in every variant of the image; wget is not. The variables are already set in the container.
-      test: ["CMD", "clickhouse-client", "--user=cctv", "--password=${CLICKHOUSE_PASSWORD:?run make secrets}", "--query=SELECT 1"]
+      # Not over 127.0.0.1: there the image runs a temporary server while it creates the database.
+      test: ["CMD", "clickhouse-client", "--host=clickhouse", "--user=cctv", "--password=${CLICKHOUSE_PASSWORD:?run make secrets}", "--query=SELECT 1"]
       interval: 5s
       timeout: 5s
       retries: 30
