@@ -25,6 +25,7 @@ import (
 
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
 	"github.com/lecorrr/cctv-platform/internal/detection"
+	"github.com/lecorrr/cctv-platform/internal/licence"
 	"github.com/lecorrr/cctv-platform/internal/qdrant"
 	"github.com/lecorrr/cctv-platform/internal/search"
 	"github.com/lecorrr/cctv-platform/internal/sim"
@@ -43,6 +44,7 @@ type platform struct {
 	qdrant     qdrant.Config
 	media      testenv.MediaMTX
 	videos     string
+	vendor     licence.SigningKey
 	ports      map[string]int
 	running    map[string]*exec.Cmd
 }
@@ -52,7 +54,10 @@ func build(t *testing.T) *platform {
 	p := &platform{t: t, bin: t.TempDir(), nats: testenv.StartNATS(t), db: testenv.StartPostgres(t),
 		clickhouse: testenv.StartClickHouse(t), qdrant: testenv.StartQdrant(t), media: testenv.StartMediaMTX(t), videos: t.TempDir(),
 		ports: map[string]int{}, running: map[string]*exec.Cmd{}}
-	cmd := exec.Command("go", "build", "-o", p.bin, "./cmd/...")
+	var err error
+	p.vendor, err = licence.NewSigningKey("test")
+	require.NoError(t, err)
+	cmd := exec.Command("go", "build", "-o", p.bin, "-ldflags", "-X github.com/lecorrr/cctv-platform/internal/licence.vendorKeys="+p.vendor.Public(), "./cmd/...")
 	cmd.Dir = testenv.RepoRoot()
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
@@ -310,10 +315,13 @@ func TestNothingIsLostOrCountedTwice(t *testing.T) {
 	}
 	require.EventuallyWithT(t, func(c *assert.CollectT) { assert.Equal(c, wantSightings, sightings()) }, 90*time.Second, 500*time.Millisecond)
 
-	status := p.ctl("", "status")
-	for _, line := range []string{"4000 detections in the stream", "4000 in ClickHouse, 0 wait", "4000 vectors in Qdrant, 0 wait", "\n0 wait for the watchlist", "\n0 dead letters"} {
-		assert.Contains(t, status, line)
-	}
+	// An acknowledgement that got lost with NATS brings its messages again after a while.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		status := p.ctl("", "status")
+		for _, line := range []string{"4000 detections in the stream", "4000 in ClickHouse, 0 wait", "4000 vectors in Qdrant, 0 wait", "\n0 wait for the watchlist", "\n0 dead letters"} {
+			assert.Contains(c, status, line)
+		}
+	}, 90*time.Second, time.Second)
 	assert.Contains(t, p.ctl("", "audit", "verify"), "the chain is intact")
 	p.stop()
 }
