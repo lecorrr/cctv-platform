@@ -1,6 +1,7 @@
 # 1. Four services around one event stream
 
-Date: 2026-12-22. Status: accepted.
+Date: 2026-12-22. Status: accepted. Since 0.2 a fifth service, `recorder`, looks after the video:
+[ADR 9](0009-recording-server.md).
 
 ## Context
 

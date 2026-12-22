@@ -3,21 +3,22 @@
 The backend of an on-premise video surveillance and vehicle search platform, for a site that
 runs on its own servers and may have no internet. Cameras and analytics servers report the
 vehicles they see. Operators get an alert within a fraction of a second when a watched plate
-passes. Analysts search millions of detections by camera, time, plate, colour and appearance,
-also when the plate was misread or was not read at all. Auditors see who searched for what,
-and why.
+passes, and half a minute later the video of that moment. Analysts search millions of detections
+by camera, time, plate, colour and appearance, also when the plate was misread or was not read
+at all, and play what the cameras recorded. Auditors see who searched and watched what, and why.
 
-It is written in Go around NATS JetStream, with PostgreSQL, ClickHouse and Qdrant. The point is
-what happens on a bad day: services are killed in the middle of a batch, the event stream
-restarts, a device sends everything twice, somebody edits the audit log. The tests do all of
-that and then count.
+It is written in Go around NATS JetStream, with PostgreSQL, ClickHouse and Qdrant, and MediaMTX
+for the video. The point is what happens on a bad day: services are killed in the middle of a
+batch, the event stream restarts, a camera drops out in the middle of an alert, a device sends
+everything twice, somebody edits the audit log or a video. The tests do all of that and then
+count.
 
-Version 0.1.0 is the event side: reports, alerts, search, access and audit. Cameras and video,
-licensing, exchange between sites and the offline installation are on the roadmap.
+Version 0.2 has reports, alerts, search, video, access and audit. Licensing, exchange between
+sites and the offline installation are on the roadmap.
 
 **All data here is made up.** A simulator invents the vehicles, the plates and the reader's
-mistakes. The platform recognises vehicles and has no faces and no owners of plates, on purpose:
-[ADR 8](docs/adr/0008-no-face-recognition.md).
+mistakes, and draws the pictures of the cameras. The platform recognises vehicles and has no faces
+and no owners of plates, on purpose: [ADR 8](docs/adr/0008-no-face-recognition.md).
 
 ## Quick start
 
@@ -28,8 +29,8 @@ make demo
 ```
 
 The first run downloads the databases and builds the image, then a simulator reports 20 vehicles
-a second from 12 cameras. The API listens on `127.0.0.1:8480`, the device API on
-`127.0.0.1:8481`.
+a second from 12 cameras. Four of them have video: H.264 over RTSP, found and connected through
+ONVIF, as real cameras are. The API listens on `127.0.0.1:8480`, the device API on `127.0.0.1:8481`.
 
 ```bash
 make alerts
@@ -44,6 +45,14 @@ make alerts
 The first two were misread, `1` as `I` and `0` as `O`, and matched anyway.
 
 ```bash
+make video
+```
+
+This saves the newest video of an alert to `alert.mp4`: the ten seconds before the vehicle was
+seen and the twenty after it. The vehicle is in the middle of the picture at the moment that the
+alert names.
+
+```bash
 make search PLATE='*77*' MATCH=pattern
 ```
 
@@ -52,23 +61,26 @@ LOGIN=iryna make audit
 ```
 
 olena is a supervisor and may do everything but read the audit log. andrii is an operator who
-sees the Bridge cameras only and may not search. iryna is the auditor.
+sees the Bridge cameras only, and may neither search nor play recordings. iryna is the auditor.
 
 ```bash
 make drill
 ```
 
-This one takes about two minutes. It stops ClickHouse, Qdrant, PostgreSQL and NATS one after the
-other, checks what still works each time, and then kills everything at once. At the end it counts:
+This one takes about three minutes. It stops ClickHouse, Qdrant, PostgreSQL, NATS, the recording
+server and the cameras one after the other, checks what still works each time, and then kills
+everything at once. At the end it counts:
 
 ```
 The traffic stops
   every detection arrived in ClickHouse and in Qdrant, and none became a dead letter ... ok
-10335 detections in the stream since 2026-12-22 16:05:52
-10335 in ClickHouse, 0 wait
-10335 vectors in Qdrant, 0 wait
+  the videos of the alerts are as they were stored ... ok
+49315 detections in the stream since 2026-12-22 22:50:22
+49315 in ClickHouse, 0 wait
+49315 vectors in Qdrant, 0 wait
 0 wait for the watchlist
 0 dead letters
+112 videos of alerts, 0 still to come, 3 without a recording
 ```
 
 `make help` lists the rest, `make down` stops the stack and `make destroy` also deletes its data.
@@ -80,13 +92,15 @@ The traffic stops
 | `ingest` | takes reports from devices, checks each detection, stores it in the stream before it answers |
 | `alerter` | matches plates against the watchlist, look-alikes too, and raises alerts |
 | `indexer` | writes detections to ClickHouse and appearance vectors to Qdrant |
-| `api` | the operators' API: alerts with a live stream, searches, watchlist, audit log |
+| `recorder` | tells MediaMTX which cameras to record, and keeps the video around every alert |
+| `api` | the operators' API: alerts with a live stream and their video, searches, recordings, watchlist, audit log |
 | NATS JetStream | the events, kept for 72 hours; one user per service with the rights it needs |
 | PostgreSQL | users, cameras, watchlist, alerts, audit log; one role per service |
 | ClickHouse | detections for 92 days |
 | Qdrant | what the vehicles looked like, as vectors |
-| `cctvctl` | the administrator's command: setup, status, users, devices, audit check, dead letters |
-| `opcli`, `camsim` | a terminal client for operators, and the traffic simulator |
+| MediaMTX | the video of the cameras, recorded for a day |
+| `cctvctl` | the administrator's command: setup, status, users, devices, cameras, checks of the audit log and the videos, dead letters |
+| `opcli`, `camsim` | a terminal client for operators, and the simulator of traffic and cameras |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the data flow, what happens when a part fails, and the
 threat model. The decisions are written down one by one:
@@ -99,6 +113,8 @@ threat model. The decisions are written down one by one:
 6. [Server-side sessions, four roles, camera groups](docs/adr/0006-sessions-roles-and-camera-groups.md)
 7. [The audit log is a chain, and its end is kept elsewhere](docs/adr/0007-audit-log.md)
 8. [Vehicles only, no faces](docs/adr/0008-no-face-recognition.md)
+9. [A recording server that we steer and do not trust](docs/adr/0009-recording-server.md)
+10. [The video of an alert is evidence](docs/adr/0010-video-of-an-alert.md)
 
 ## How well it finds things
 
@@ -128,32 +144,71 @@ It prints the key of the device and the ids of its cameras. The next one asks fo
 docker compose run --rm ctl user add -login petro -role analyst -groups North
 ```
 
-- **Passwords** are in `.env`, made by the first `make`. The databases accept no others, so the file
-  belongs to every backup and moves along to a new folder.
-- **Update:** `make up` builds the new version, runs the migrations and waits until every service
-  is ready. The installed version is `VERSION` in `.env`.
-- **Roll back:** put the previous version into `.env`, then `docker compose up --detach --wait`.
+- **Passwords** are in `.env`, made by the first `make`. The databases accept no others, and the
+  addresses of the cameras cannot be read without `CAMERA_SECRET`, so the file belongs to every
+  backup and moves along to a new folder.
+- **Update:** pull the new version, then `make up`. It builds the image, adds what is new to `.env`,
+  runs the migrations and waits until every service is ready. The installed version is `VERSION`
+  in `.env`.
+- **Roll back:** check out the previous version, `git checkout v0.1.2`, then `make up`. The previous
+  version works with the newer tables. After going back to 0.1, its containers know nothing of the
+  video, and `docker compose up --detach --remove-orphans` stops what is left of it.
 - **Metrics** for Prometheus are on port 9090 of every service, inside the Compose network. Worth
   an alarm: `consumer_lost_messages_total`, `consumer_messages_total{result="dead_letter"}`,
-  a growing `consumer_pending_messages`, and `alert_delay_seconds`.
+  a growing `consumer_pending_messages`, `alert_delay_seconds`, `cameras_recorded` below
+  `cameras_with_video`, `alert_videos_total{state="missing"}` and `video_folder_free_bytes`.
 - **State:** `make status` compares the stream with the two search databases and shows what waits.
 - **Dead letters** are messages that cannot be processed. `ctl dead-letters list` shows them with
   the reason, `ctl dead-letters replay` sends them through again after the fix.
 - **A lost search database** is filled again from the stream: `ctl setup`, then
   `ctl reindex events` for ClickHouse or `ctl reindex vectors` for Qdrant. That covers the last 72
   hours; older data needs a backup.
+- **Videos:** `ctl videos verify` compares every video of an alert with its hash in the audit log.
+
+### Connecting a camera
+
+A camera is registered once with the device that reports its detections, as `Gate 1` above. This
+finds the cameras in the networks of the machine:
+
+```bash
+make discover
+```
+
+```
+http://192.0.2.10/onvif/device_service                       Gate (H1)
+1 cameras answered
+```
+
+The next one asks for the camera's password and connects the stream with the largest picture;
+`-profile` chooses another. A camera without ONVIF is given with `-rtsp rtsp://192.0.2.10:554/stream`
+in place of `-onvif`.
+
+```bash
+docker compose run --rm ctl camera connect -camera 'Gate 1' -onvif 192.0.2.10 -user viewer
+```
+
+```bash
+docker compose run --rm ctl camera list
+```
+
+The list says since when a camera is recorded, or why it is not. `RECORDINGS_MAX_AGE` in `.env` is
+how long recordings are kept. A camera with 4 Mbit/s fills 43 GB a day, one of the demo's 0.9 GB.
 
 ## Checks
 
 `make check` runs what needs no database: golangci-lint, the contract linters and the unit tests
-with the race detector. `make test-integration` starts PostgreSQL, ClickHouse and Qdrant in
-containers and runs everything. `make smoke` and `make drill` check a running demo from the
+with the race detector. `make test-integration` starts PostgreSQL, ClickHouse, Qdrant and MediaMTX
+in containers and runs everything. `make smoke` and `make drill` check a running demo from the
 outside. CI runs all of them, compares the generated code with the contracts and looks for known
 vulnerabilities.
 
-The end-to-end test reports 4000 detections to the built programs, repeats some reports, kills
-the indexer and the alerter with SIGKILL and restarts NATS. Then it accounts for every detection,
-every vector and every sighting: none missing, none twice.
+Two end-to-end tests run the built programs. One reports 4000 detections, repeats some reports,
+kills the indexer and the alerter with SIGKILL and restarts NATS. Then it accounts for every
+detection, every vector and every sighting: none missing, none twice. The other kills the recorder
+between an alert and its video, and then compares the video with its hash and its times.
+
+The simulator draws the time into its pictures as a strip of black and white squares. `make smoke`
+reads it back from the finished video, so a video that shows the wrong moment fails the check.
 
 Working on the code needs Go 1.27 and Node.js, which runs the contract tools.
 
@@ -162,12 +217,13 @@ Working on the code needs Go 1.27 and Node.js, which runs the contract tools.
 ```
 api/              the contracts: OpenAPI for the two HTTP APIs, protobuf for the events
 cmd/              one folder per program
-deploy/           NATS and database configuration; the scripts for secrets, demo, smoke test and drill
+deploy/           configuration of NATS, MediaMTX and the databases; the scripts for secrets, demo, smoke test and drill
 docs/adr/         the decisions
-internal/         access, alert, audit, detection, plate, search, watchlist: the rules, no I/O
-                  bus, clickhouse, postgres, qdrant: one adapter per system
-                  ingest, alerter, relay, operator, service: the services
-test/             end-to-end test, benchmark, databases for the tests
+internal/         access, alert, audit, detection, plate, sealed, search, video, watchlist: the rules, no I/O
+                  bus, clickhouse, mediamtx, onvif, postgres, qdrant, videofiles: one adapter per system
+                  ingest, alerter, recorder, relay, operator, service: the services
+                  sim: the made-up traffic and cameras
+test/             end-to-end tests, benchmark, databases and a recording server for the tests
 ```
 
 ## Known limits
@@ -177,13 +233,16 @@ test/             end-to-end test, benchmark, databases for the tests
 - One server, one instance of every database. Losing the disk means restoring a backup, and the
   backup is not automated yet.
 - Users and devices are managed on the command line only. No second factor, no directory.
-- Alerts and audit records are kept for good. How long they may be kept is for the site's rules.
+- Alerts, their videos and the audit records are kept for good. How long they may be kept is for the
+  site's rules, and nothing deletes them yet.
+- Video is played from the recording, some seconds late. There is no live picture, no sound and no
+  steering of cameras. ONVIF is used to find cameras and to ask for their streams, with a user name
+  and a password; a camera that insists on HTTP digest is connected by its RTSP address.
+- The video of an alert shows the first sighting. Later ones are in the recording.
 - The appearance vectors are simulated. A real recognition model plugs in at the device API.
 
 ## Roadmap
 
-- 0.2: cameras and video: ONVIF discovery, RTSP through MediaMTX, recording, and the video around
-  an alert
 - 0.3: licensing without internet: signed licence files, features and limits per site
 - 0.4: exchange between independent sites and a centre over NATS leaf nodes, with a link that may
   be down for days; mutual TLS

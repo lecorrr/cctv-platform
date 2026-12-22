@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0, 2026-12-22
+
+Cameras and video.
+
+- Cameras are found with ONVIF, or connected by their RTSP address, and recorded by MediaMTX. A new
+  service, `recorder`, keeps its list of cameras in line with the database and says for each one
+  whether it is recorded, since when, and why not.
+- Every alert keeps the video around it, from ten seconds before the first sighting to twenty after
+  it. The alert comes to the operators again when its video is there, or when there is none.
+- The SHA-256 of every video is in the audit log. `cctvctl videos verify` finds files that were
+  changed or removed.
+- Analysts and supervisors can list and play the recordings of their cameras, with a reason.
+- The demo has four cameras that draw their pictures themselves, with ONVIF, passwords and a wrong
+  clock. `make cameras`, `make video` and `make discover` are new.
+- The drill also takes the recording server and the cameras away.
+- An update adds its new passwords to an existing `.env`, and the setup creates new database roles.
+- Contract of the operator API 1.1: `video` in cameras and alerts, and three new operations.
+
 ## 0.1.2, 2026-12-22
 
 - `make drill` and `make smoke` hung in a terminal: `timeout` moved Docker Compose to its background,
