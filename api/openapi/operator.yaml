@@ -300,15 +300,7 @@ paths:
                   items:
                     type: array
                     items:
-                      type: object
-                      required: [score, detection]
-                      properties:
-                        score:
-                          type: number
-                          format: float
-                          description: Cosine similarity, 1 for the same picture
-                        detection:
-                          $ref: "#/components/schemas/Detection"
+                      $ref: "#/components/schemas/SimilarVehicle"
         default:
           $ref: "#/components/responses/Problem"
   /v1/audit-records:
@@ -693,23 +685,35 @@ components:
           type: string
           format: date-time
         plate:
-          type: object
-          required: [text, confidence]
-          properties:
-            text:
-              type: string
-            confidence:
-              type: number
-              format: float
-            distance:
-              type: integer
-              description: Characters that differ from the plate searched for
+          $ref: "#/components/schemas/FoundPlate"
         vehicle_class:
           $ref: "#/components/schemas/VehicleClass"
         colour:
           $ref: "#/components/schemas/Colour"
         snapshot_key:
           type: string
+    FoundPlate:
+      type: object
+      required: [text, confidence]
+      properties:
+        text:
+          type: string
+        confidence:
+          type: number
+          format: float
+        distance:
+          type: integer
+          description: Characters that differ from the plate searched for
+    SimilarVehicle:
+      type: object
+      required: [score, detection]
+      properties:
+        score:
+          type: number
+          format: float
+          description: Cosine similarity, 1 for the same picture
+        detection:
+          $ref: "#/components/schemas/Detection"
     AuditRecord:
       type: object
       required: [seq, at, actor, action]

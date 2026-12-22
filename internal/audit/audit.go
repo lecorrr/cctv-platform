@@ -112,6 +112,31 @@ func (v *Verifier) Check(r Record) error {
 
 func (v *Verifier) Head() (int64, []byte) { return v.seq, v.hash }
 
+// Head is the number and hash of the newest record. A copy of it is kept outside the database.
+type Head struct {
+	Seq  int64
+	Hash []byte
+}
+
+// Verify checks the whole chain, which each passes on record by record, and that it still contains the head seen
+// before. A cut tail leaves a valid chain, so only that copy gives it away. It returns the number of records.
+func Verify(each func(check func(Record) error) error, seen Head) (int64, error) {
+	var v Verifier
+	err := each(func(r Record) error {
+		if err := v.Check(r); err != nil {
+			return err
+		}
+		if r.Seq == seen.Seq && !bytes.Equal(r.Hash, seen.Hash) {
+			return &BrokenError{Seq: r.Seq, Problem: "it differs from the copy of its hash"}
+		}
+		return nil
+	})
+	if err == nil && v.seq < seen.Seq {
+		err = &BrokenError{Seq: v.seq + 1, Problem: fmt.Sprintf("records up to %d were cut off the end", seen.Seq)}
+	}
+	return v.seq, err
+}
+
 // Details builds the JSON of an entry from names and values in turn.
 func Details(pairs ...any) json.RawMessage {
 	fields := make(map[string]any, len(pairs)/2)

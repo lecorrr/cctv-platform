@@ -289,10 +289,9 @@ func TestAuditChainHoldsUnderConcurrentWriters(t *testing.T) {
 	require.NoError(t, s.api.EachAuditRecord(t.Context(), v.Check))
 	seq, hash := v.Head()
 	assert.EqualValues(t, 33, seq, "30 searches, a device and two users")
-	head, headHash, err := s.api.AuditHead(t.Context())
+	head, err := s.api.AuditHead(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, seq, head)
-	assert.Equal(t, hash, headHash)
+	assert.Equal(t, audit.Head{Seq: seq, Hash: hash}, head)
 }
 
 func TestAuditLogOnlyGrows(t *testing.T) {

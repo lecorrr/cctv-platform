@@ -75,12 +75,37 @@ func TestTamperingShowsAtTheRecord(t *testing.T) {
 	}
 }
 
-func TestHeadExposesACutTail(t *testing.T) {
+func TestVerifyComparesWithTheCopyOfTheHead(t *testing.T) {
 	records := chain(10)
-	var v audit.Verifier
-	for _, r := range records[:8] {
-		require.NoError(t, v.Check(r))
+	each := func(records []audit.Record) func(func(audit.Record) error) error {
+		return func(check func(audit.Record) error) error {
+			for _, r := range records {
+				if err := check(r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 	}
-	seq, _ := v.Head()
-	assert.EqualValues(t, 8, seq, "a cut tail verifies, so the head is compared with a copy kept elsewhere")
+	head := audit.Head{Seq: 8, Hash: records[7].Hash}
+
+	count, err := audit.Verify(each(records), head)
+	require.NoError(t, err, "records written after the copy are fine")
+	assert.EqualValues(t, 10, count)
+	_, err = audit.Verify(each(records), audit.Head{})
+	require.NoError(t, err, "no copy was made yet")
+
+	var broken *audit.BrokenError
+	_, err = audit.Verify(each(records[:5]), head)
+	require.ErrorAs(t, err, &broken)
+	assert.EqualValues(t, 6, broken.Seq, "the tail was cut off")
+
+	rebuilt := chain(6)
+	for i := range 4 {
+		last := rebuilt[len(rebuilt)-1]
+		rebuilt = append(rebuilt, audit.Append(last.Seq, last.Hash, last.At, audit.Entry{Actor: "petro", Object: string(rune('a' + i))}))
+	}
+	_, err = audit.Verify(each(rebuilt), head)
+	require.ErrorAs(t, err, &broken)
+	assert.EqualValues(t, 8, broken.Seq, "the tail was written anew with valid hashes")
 }

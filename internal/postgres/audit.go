@@ -83,15 +83,14 @@ func (s *Store) AuditRecords(ctx context.Context, f AuditFilter) ([]audit.Record
 	return records, nil
 }
 
-// AuditHead returns the number and hash of the last record, 0 and nil when there is none.
-func (s *Store) AuditHead(ctx context.Context) (int64, []byte, error) {
-	var seq int64
-	var hash []byte
-	err := s.pool.QueryRow(ctx, `SELECT seq, hash FROM audit_records ORDER BY seq DESC LIMIT 1`).Scan(&seq, &hash)
+// AuditHead returns an empty head when the log is empty.
+func (s *Store) AuditHead(ctx context.Context) (audit.Head, error) {
+	var head audit.Head
+	err := s.pool.QueryRow(ctx, `SELECT seq, hash FROM audit_records ORDER BY seq DESC LIMIT 1`).Scan(&head.Seq, &head.Hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil, fmt.Errorf("read the last audit record: %w", err)
+		return audit.Head{}, fmt.Errorf("read the last audit record: %w", err)
 	}
-	return seq, hash, nil
+	return head, nil
 }
 
 // EachAuditRecord passes every record to check, from the first one, until check returns an error.

@@ -8,6 +8,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/lecorrr/cctv-platform/internal/audit"
 )
 
 type Message struct {
@@ -40,30 +42,30 @@ func Publish(ctx context.Context, js jetstream.JetStream, messages []Message) er
 	return nil
 }
 
-// PublishAuditHead keeps a copy of the newest audit record's number and hash outside PostgreSQL.
-func PublishAuditHead(ctx context.Context, js jetstream.JetStream, seq int64, hash []byte) error {
-	data := append(binary.BigEndian.AppendUint64(nil, uint64(seq)), hash...)
+// PublishAuditHead keeps a copy of the audit log's head outside PostgreSQL.
+func PublishAuditHead(ctx context.Context, js jetstream.JetStream, head audit.Head) error {
+	data := append(binary.BigEndian.AppendUint64(nil, uint64(head.Seq)), head.Hash...)
 	if _, err := js.Publish(ctx, auditHeadSubject, data); err != nil {
 		return fmt.Errorf("publish the audit head: %w", err)
 	}
 	return nil
 }
 
-// LastAuditHead returns 0 and nil when no head was published yet.
-func LastAuditHead(ctx context.Context, js jetstream.JetStream) (int64, []byte, error) {
+// LastAuditHead returns an empty head when none was published yet.
+func LastAuditHead(ctx context.Context, js jetstream.JetStream) (audit.Head, error) {
 	stream, err := js.Stream(ctx, AuditHeads)
 	if err != nil {
-		return 0, nil, fmt.Errorf("read the audit head: %w", err)
+		return audit.Head{}, fmt.Errorf("read the audit head: %w", err)
 	}
 	msg, err := stream.GetLastMsgForSubject(ctx, auditHeadSubject)
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		return 0, nil, nil
+		return audit.Head{}, nil
 	}
 	if err != nil {
-		return 0, nil, fmt.Errorf("read the audit head: %w", err)
+		return audit.Head{}, fmt.Errorf("read the audit head: %w", err)
 	}
 	if len(msg.Data) <= 8 {
-		return 0, nil, fmt.Errorf("read the audit head: the message has %d bytes", len(msg.Data))
+		return audit.Head{}, fmt.Errorf("read the audit head: the message has %d bytes", len(msg.Data))
 	}
-	return int64(binary.BigEndian.Uint64(msg.Data)), msg.Data[8:], nil
+	return audit.Head{Seq: int64(binary.BigEndian.Uint64(msg.Data)), Hash: msg.Data[8:]}, nil
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lecorrr/cctv-platform/internal/audit"
 	"github.com/lecorrr/cctv-platform/internal/bus"
 	"github.com/lecorrr/cctv-platform/internal/testenv"
 )
@@ -37,17 +38,16 @@ func TestAuditHeadIsKept(t *testing.T) {
 	n := testenv.StartNATS(t)
 	n.Setup()
 	_, js := n.Connect("api")
-	seq, hash, err := bus.LastAuditHead(t.Context(), js)
+	head, err := bus.LastAuditHead(t.Context(), js)
 	require.NoError(t, err)
-	assert.Zero(t, seq)
-	assert.Empty(t, hash)
+	assert.Equal(t, audit.Head{}, head)
 
-	require.NoError(t, bus.PublishAuditHead(t.Context(), js, 41, []byte("older")))
-	require.NoError(t, bus.PublishAuditHead(t.Context(), js, 42, []byte("newest")))
-	seq, hash, err = bus.LastAuditHead(t.Context(), js)
+	want := audit.Head{Seq: 42, Hash: []byte("newest")}
+	require.NoError(t, bus.PublishAuditHead(t.Context(), js, audit.Head{Seq: 41, Hash: []byte("older")}))
+	require.NoError(t, bus.PublishAuditHead(t.Context(), js, want))
+	head, err = bus.LastAuditHead(t.Context(), js)
 	require.NoError(t, err)
-	assert.EqualValues(t, 42, seq)
-	assert.Equal(t, "newest", string(hash))
+	assert.Equal(t, want, head)
 }
 
 func TestPublishFailsWhileNATSIsAway(t *testing.T) {
