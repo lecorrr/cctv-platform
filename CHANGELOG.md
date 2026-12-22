@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0, 2026-12-22
+## 0.2.0, 2026-12-23
 
 Cameras and video.
 
