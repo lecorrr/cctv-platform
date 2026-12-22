@@ -27,7 +27,8 @@ type config struct {
 	Cameras  []uuid.UUID `env:"CAMERAS,required"`
 	Rate     int         `env:"RATE" envDefault:"20"`
 	Vehicles int         `env:"VEHICLES" envDefault:"5000"`
-	Seed     uint64      `env:"SEED" envDefault:"1"`
+	// The same seed gives the same vehicles.
+	Seed uint64 `env:"SEED" envDefault:"1"`
 
 	// Without a password the cameras have no video.
 	CameraPassword string `env:"CAMERA_PASSWORD,unset"`
@@ -57,6 +58,7 @@ func setup(s *service.Service, cfg config) error {
 		perTick:  max(1, cfg.Rate/int(time.Second/reportInterval)),
 		scenes:   map[uuid.UUID]*sim.Scene{},
 	}
+	t.world.Reshuffle(uint64(time.Now().UnixNano()))
 	if cfg.CameraPassword != "" {
 		if err := showVideo(s, cfg, t); err != nil {
 			return err

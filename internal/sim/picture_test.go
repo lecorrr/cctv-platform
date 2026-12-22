@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +27,23 @@ func shrink(img image.Image) []byte {
 		strip[bit] = byte(sum / (wide * 8))
 	}
 	return strip
+}
+
+func TestTheSameVehiclesPassInAnotherOrder(t *testing.T) {
+	passing := func(w *World) (plates []string) {
+		for range 100 {
+			_, v := w.Next(time.Now(), false)
+			plates = append(plates, v.Plate)
+		}
+		return plates
+	}
+	cameras := []uuid.UUID{uuid.New(), uuid.New()}
+	first, second, third := NewWorld(1, 50, cameras), NewWorld(1, 50, cameras), NewWorld(1, 50, cameras)
+	third.Reshuffle(7)
+	assert.Equal(t, first.Vehicles, third.Vehicles)
+	usual := passing(first)
+	assert.Equal(t, usual, passing(second))
+	assert.NotEqual(t, usual, passing(third))
 }
 
 func TestTheClockInThePictureCanBeRead(t *testing.T) {

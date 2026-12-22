@@ -61,6 +61,9 @@ func NewWorld(seed uint64, vehicles int, cameras []uuid.UUID) *World {
 	return w
 }
 
+// Reshuffle lets the same vehicles pass in another order, so that a simulator does not repeat itself after a restart.
+func (w *World) Reshuffle(seed uint64) { w.random = rand.New(rand.NewPCG(seed, 2)) }
+
 func (w *World) plate() string {
 	return w.pick(regions) + w.characters(digits, 4) + w.characters(letters, 2)
 }
