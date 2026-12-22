@@ -114,7 +114,8 @@ func (s *Store) changeAlert(ctx context.Context, user User, id uuid.UUID, record
 }
 
 // RecordSighting adds a sighting to the open alert of the same visit or raises a new alert. It returns
-// false when there was nothing to do: the sighting is already counted, or the plate is no longer watched.
+// false when there was nothing to do: the sighting is already counted, or the plate is no longer watched. It
+// returns ErrRefused when the sighting itself is wrong, such as one from a camera that no longer exists.
 func (s *Store) RecordSighting(ctx context.Context, sg alert.Sighting) (bool, error) {
 	changed := false
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -174,5 +175,5 @@ func (s *Store) RecordSighting(ctx context.Context, sg alert.Sighting) (bool, er
 		changed = true
 		return addToOutbox(ctx, tx, a)
 	})
-	return changed, err
+	return changed && err == nil, markRefused(err)
 }

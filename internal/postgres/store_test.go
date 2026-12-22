@@ -158,6 +158,15 @@ func TestARemovedEntryRaisesNothing(t *testing.T) {
 	assert.False(t, changed)
 }
 
+func TestASightingFromAnUnknownCameraIsRefused(t *testing.T) {
+	s := newSite(t)
+	changed, err := s.alerter.RecordSighting(t.Context(), alert.Sighting{
+		DetectionID: uuid.New(), WatchEntryID: s.watch(t, "AA1234BB"), CameraID: uuid.New(), PlateRead: "AA1234BB", SeenAt: noon,
+	})
+	assert.ErrorIs(t, err, postgres.ErrRefused)
+	assert.False(t, changed)
+}
+
 func TestOnlyOneOperatorGetsAnAlert(t *testing.T) {
 	s := newSite(t)
 	s.see(t, s.watch(t, "AA1234BB"), s.north, noon)

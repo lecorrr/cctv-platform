@@ -23,14 +23,10 @@ var latinLookalikes = map[rune]rune{
 	'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'У': 'Y', 'Х': 'X',
 }
 
-// Characters that plate readers take for one another, each group under one representative.
-var confusable = strings.NewReplacer(
-	"O", "0", "Q", "0", "D", "0",
-	"I", "1", "L", "1",
-	"Z", "2",
-	"S", "5",
-	"G", "6",
-	"B", "8",
+// Characters that plate readers take for one another: each one above stands under its representative below.
+const (
+	confusable     = "OQDILZSGB"
+	representative = "000112568"
 )
 
 // Normalise returns the plate in upper case Latin letters and digits without separators.
@@ -47,8 +43,16 @@ func Normalise(text string) (string, error) {
 
 // Skeleton maps characters that readers confuse to one, so that AA1234BO and AA12348O are equal.
 func Skeleton(normalised string) string {
-	return confusable.Replace(normalised)
+	return strings.Map(func(r rune) rune {
+		if i := strings.IndexRune(confusable, r); i >= 0 {
+			return rune(representative[i])
+		}
+		return r
+	}, normalised)
 }
+
+// Confusable returns the two halves of the mapping behind Skeleton, for a database that applies it itself.
+func Confusable() (from, to string) { return confusable, representative }
 
 // LikePattern turns a pattern with * for any characters and ? for one into an SQL LIKE pattern.
 func LikePattern(text string) (string, error) {

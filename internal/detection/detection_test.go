@@ -76,6 +76,24 @@ func TestFromProtoRefusesBrokenMessages(t *testing.T) {
 	}
 }
 
+func TestCheckTimes(t *testing.T) {
+	d := full(t)
+	received := d.ReceivedAt
+	for _, seen := range []time.Time{received, received.Add(-31 * 24 * time.Hour), received.Add(5 * time.Minute)} {
+		d.SeenAt = seen
+		_, err := detection.FromProto(d.ToProto())
+		assert.NoError(t, err, seen)
+	}
+	for _, seen := range []time.Time{
+		received.Add(-31*24*time.Hour - time.Second), received.Add(5*time.Minute + time.Second),
+		time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2400, 1, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		d.SeenAt = seen
+		_, err := detection.FromProto(d.ToProto())
+		assert.ErrorIs(t, err, detection.ErrInvalid, seen)
+	}
+}
+
 func TestNewAppearanceScalesToUnitLength(t *testing.T) {
 	a := full(t).Appearance
 	assert.InDelta(t, 0.6, a.Vector[3], 1e-6)

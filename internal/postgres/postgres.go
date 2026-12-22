@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,6 +20,8 @@ import (
 var (
 	ErrNotFound = errors.New("not found")
 	ErrConflict = errors.New("conflict")
+	// ErrRefused is a write that breaks a rule of the schema. Trying again cannot help.
+	ErrRefused = errors.New("refused by the database")
 )
 
 //go:embed migrations/*.sql
@@ -77,6 +80,15 @@ func Migrate(ctx context.Context, url string) error {
 
 func (s *Store) inTx(ctx context.Context, do func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, s.pool, do)
+}
+
+// markRefused keeps errors that come from the data apart from outages.
+func markRefused(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")) {
+		return fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	return err
 }
 
 // violates tells whether the error comes from the named constraint.

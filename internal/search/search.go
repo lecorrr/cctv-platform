@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/lecorrr/cctv-platform/internal/detection"
 )
 
 // MaxRange is how long detections are kept.
@@ -49,6 +51,14 @@ type Position struct {
 	SeenAt time.Time `json:"t"`
 	ID     uuid.UUID `json:"i"`
 }
+
+type Result struct {
+	detection.Detection
+	// Characters that differ from the plate searched for. Nil when the search had no plate.
+	PlateDistance *int
+}
+
+func (r Result) Position() Position { return Position{SeenAt: r.SeenAt, ID: r.ID} }
 
 func (p Position) Cursor() string {
 	data, err := json.Marshal(p)

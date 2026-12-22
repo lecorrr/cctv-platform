@@ -14,8 +14,15 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/gen/eventsv1"
 )
 
-// VectorSize is the length of an appearance vector, the same for every model in use.
-const VectorSize = 256
+const (
+	// VectorSize is the length of an appearance vector, the same for every model in use.
+	VectorSize = 256
+
+	// A site that was cut off reports what it stored meanwhile.
+	maxLate = 31 * 24 * time.Hour
+	// The device's clock may run ahead by this much.
+	maxEarly = 5 * time.Minute
+)
 
 var ErrInvalid = errors.New("invalid detection")
 
@@ -53,6 +60,18 @@ const (
 )
 
 func (d Detection) Subject() string { return "detections.v1.vehicle." + d.CameraID.String() }
+
+// CheckTimes refuses a time that cannot be right. ClickHouse would take one far away as expired and drop the
+// row without a word.
+func (d Detection) CheckTimes() error {
+	switch late := d.ReceivedAt.Sub(d.SeenAt); {
+	case late > maxLate:
+		return fmt.Errorf("%w: seen_at is more than %d days ago", ErrInvalid, int(maxLate.Hours()/24))
+	case late < -maxEarly:
+		return fmt.Errorf("%w: seen_at is in the future, check the device's clock", ErrInvalid)
+	}
+	return nil
+}
 
 func NewAppearance(model string, vector []float32) (*Appearance, error) {
 	if model == "" {
@@ -121,6 +140,9 @@ func FromProto(msg *eventsv1.VehicleDetection) (Detection, error) {
 		VehicleClass: enumName(msg.GetVehicleClass().String(), classPrefix),
 		Colour:       enumName(msg.GetColour().String(), colourPrefix),
 		SnapshotKey:  msg.GetSnapshotKey(),
+	}
+	if err := d.CheckTimes(); err != nil {
+		return Detection{}, err
 	}
 	if p := msg.GetPlate(); p != nil {
 		d.Plate = &PlateRead{Text: p.GetText(), Confidence: p.GetConfidence()}
