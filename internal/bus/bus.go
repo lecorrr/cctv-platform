@@ -1,0 +1,130 @@
+// Package bus connects the services through NATS JetStream.
+package bus
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/lecorrr/cctv-platform/internal/alert"
+	"github.com/lecorrr/cctv-platform/internal/detection"
+)
+
+type Config struct {
+	URL      string `env:"NATS_URL,required"`
+	User     string `env:"NATS_USER,required"`
+	Password string `env:"NATS_PASSWORD,required,unset"`
+}
+
+// Connect keeps trying in the background, so a service starts and stays up while NATS is away.
+func Connect(cfg Config, log *slog.Logger) (*nats.Conn, error) {
+	nc, err := nats.Connect(cfg.URL,
+		nats.Name(cfg.User),
+		nats.UserInfo(cfg.User, cfg.Password),
+		// Its own prefix, so that the server's permissions can keep others away from the replies.
+		nats.CustomInboxPrefix("_INBOX_"+cfg.User),
+		nats.RetryOnFailedConnect(true),
+		nats.MaxReconnects(-1),
+		nats.ReconnectWait(time.Second),
+		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) { log.Warn("NATS disconnected", "error", err) }),
+		nats.ReconnectHandler(func(nc *nats.Conn) { log.Info("NATS connected", "server", nc.ConnectedUrlRedacted()) }),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { log.Error("NATS", "error", err) }),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("NATS: %w", err)
+	}
+	return nc, nil
+}
+
+func Ping(nc *nats.Conn) error {
+	if !nc.IsConnected() {
+		return fmt.Errorf("NATS: %s", nc.Status())
+	}
+	return nil
+}
+
+const (
+	Detections  = "DETECTIONS"
+	Alerts      = "ALERTS"
+	AuditHeads  = "AUDIT_HEADS"
+	DeadLetters = "DEAD_LETTERS"
+
+	IndexEvents  = "index-events"
+	IndexVectors = "index-vectors"
+	RaiseAlerts  = "raise-alerts"
+
+	// WatchlistChanged carries no data and is not stored: it only makes the alerter reload early.
+	WatchlistChanged = "watchlist.v1.changed"
+	auditHeadSubject = "audit.v1.head"
+	deadLetterPrefix = "dlq.v1."
+
+	// A batch is redelivered when it is neither stored nor extended for this long.
+	ackWait = time.Minute
+)
+
+// Sizes are per installation, so they come from the configuration of the setup command.
+type Sizes struct {
+	DetectionsMaxAge   time.Duration `env:"DETECTIONS_MAX_AGE" envDefault:"72h"`
+	DetectionsMaxBytes int64         `env:"DETECTIONS_MAX_BYTES" envDefault:"10737418240"`
+}
+
+func streams(sizes Sizes) []jetstream.StreamConfig {
+	return []jetstream.StreamConfig{
+		{
+			Name:        Detections,
+			Description: "Every reported detection. Kept after it is processed, so that an index can be rebuilt.",
+			Subjects:    []string{detection.Subjects},
+			MaxAge:      sizes.DetectionsMaxAge,
+			MaxBytes:    sizes.DetectionsMaxBytes,
+			Duplicates:  10 * time.Minute,
+		},
+		{
+			Name:        Alerts,
+			Description: "Alerts after every change. An operator's client that reconnects reads what it missed.",
+			Subjects:    []string{alert.Subjects},
+			MaxAge:      7 * 24 * time.Hour,
+			Duplicates:  10 * time.Minute,
+		},
+		{
+			Name:        AuditHeads,
+			Description: "Copies of the newest audit record's hash, to notice records cut off the end of the log.",
+			Subjects:    []string{auditHeadSubject},
+			MaxAge:      366 * 24 * time.Hour,
+			DenyDelete:  true,
+			DenyPurge:   true,
+		},
+		{
+			Name:        DeadLetters,
+			Description: "Messages that a service could not process, with the reason in the headers.",
+			Subjects:    []string{deadLetterPrefix + ">"},
+			MaxAge:      30 * 24 * time.Hour,
+		},
+	}
+}
+
+func consumers() []jetstream.ConsumerConfig {
+	return []jetstream.ConsumerConfig{
+		{Durable: IndexEvents, FilterSubject: detection.Subjects, AckWait: ackWait, MaxAckPending: 20_000},
+		{Durable: IndexVectors, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 5_000},
+		{Durable: RaiseAlerts, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 5_000},
+	}
+}
+
+// Setup creates or updates the streams and consumers. The services themselves have no right to.
+func Setup(ctx context.Context, js jetstream.JetStream, sizes Sizes) error {
+	for _, cfg := range streams(sizes) {
+		if _, err := js.CreateOrUpdateStream(ctx, cfg); err != nil {
+			return fmt.Errorf("stream %s: %w", cfg.Name, err)
+		}
+	}
+	for _, cfg := range consumers() {
+		if _, err := js.CreateOrUpdateConsumer(ctx, Detections, cfg); err != nil {
+			return fmt.Errorf("consumer %s: %w", cfg.Durable, err)
+		}
+	}
+	return nil
+}
