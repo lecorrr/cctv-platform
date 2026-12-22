@@ -10,6 +10,9 @@ status() { compose run --rm --no-TTY ctl status < /dev/null 2> /dev/null; }
 
 search() { opcli search -reason "drill: does the search answer"; }
 alert() { opcli alerts -count 1 -wait 20s; }
+cameras() { opcli cameras; }
+recorded() { cameras | awk '/recording/ { n++ } END { print n + 0, "recorded" }'; }
+videos() { compose run --rm --no-TTY ctl videos verify < /dev/null 2>&1; }
 
 stream_grows() {
     before=$(status | awk 'NR == 1 { print $1 }')
@@ -41,7 +44,7 @@ expect() {
 trap 'compose up --detach --wait' EXIT
 trap 'exit 130' INT TERM
 
-echo "This takes about two minutes."
+echo "This takes about three minutes."
 echo "ClickHouse is away"
 compose stop clickhouse
 expect "searches say that a database is not available" "^opcli: 503" search
@@ -70,11 +73,26 @@ compose up --detach --wait nats
 expect "reports are stored again" "^from" stream_grows
 expect "alerts come again" "high|normal" alert
 
+echo "The recording server is away"
+compose stop mediamtx
+expect "alerts still come" "high|normal" alert
+expect "the cameras show as not recorded" "offline" cameras
+compose up --detach --wait mediamtx
+expect "all four are recorded again" "^4 recorded" recorded
+
+echo "The cameras are away"
+compose stop demo-cameras
+expect "they show as not recorded" "offline" cameras
+expect "alerts still come" "high|normal" alert
+compose up --detach --wait demo-cameras
+expect "all four are recorded again" "^4 recorded" recorded
+
 echo "The power fails"
 compose kill
 compose up --detach --wait
 expect "reports are stored again" "^from" stream_grows
 expect "alerts come again" "high|normal" alert
+expect "all four cameras are recorded again" "^4 recorded" recorded
 
 echo "The traffic stops"
 compose stop camsim
@@ -85,4 +103,5 @@ complete() {
         END { print (count[1] == count[2] && count[2] == count[3] && !late && count[5] == 0 ? "complete" : "incomplete") }'
 }
 expect "every detection arrived in ClickHouse and in Qdrant, and none became a dead letter" "^complete" complete
+expect "the videos of the alerts are as they were stored" "as they were stored" videos
 status
