@@ -237,7 +237,12 @@ func (s *Store) findPlates(ctx context.Context, q search.PlateQuery, since time.
 		condition = `plate LIKE @text`
 	case search.Similar:
 		// Two misread characters of a kind that readers confuse are likelier than one other wrong character.
-		condition = `(distance <= @distance OR translate(plate, @confusable, @representative) = @skeleton)`
+		const lookalike = `translate(plate, @confusable, @representative) = @skeleton`
+		condition = `(distance <= @distance OR ` + lookalike + `)`
+		if parts := plate.Parts(q.Text, q.MaxDistance); parts != nil {
+			condition = `(multiSearchAny(plate, @parts) OR ` + lookalike + `) AND ` + condition
+			args = append(args, clickhouse.Named("parts", parts))
+		}
 		confusable, representative := plate.Confusable()
 		args = append(args, clickhouse.Named("distance", q.MaxDistance), clickhouse.Named("confusable", confusable),
 			clickhouse.Named("representative", representative), clickhouse.Named("skeleton", plate.Skeleton(q.Text)))

@@ -54,6 +54,24 @@ func Skeleton(normalised string) string {
 // Confusable returns the two halves of the mapping behind Skeleton, for a database that applies it itself.
 func Confusable() (from, to string) { return confusable, representative }
 
+// Parts returns pieces of the plate of which every text up to so many edits away contains at least one, so that a
+// quick search for them can come before the slow comparison. There is one piece more than edits, and a character
+// between each two: no edit damages two pieces, not even a swap of neighbours. Nil means that the plate is too short.
+func Parts(normalised string, edits int) []string {
+	count, total := edits+1, len(normalised)-edits
+	if total < count {
+		return nil
+	}
+	parts := make([]string, count)
+	start := 0
+	for i := range parts {
+		size := total*(i+1)/count - total*i/count
+		parts[i] = normalised[start : start+size]
+		start += size + 1
+	}
+	return parts
+}
+
 // LikePattern turns a pattern with * for any characters and ? for one into an SQL LIKE pattern.
 func LikePattern(text string) (string, error) {
 	out, err := clean(text, "*?")
