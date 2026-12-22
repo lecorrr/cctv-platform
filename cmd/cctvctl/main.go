@@ -43,6 +43,7 @@ type command struct {
 
 var commands = []command{
 	{"setup", "", "create or update the databases, the streams and the vector collection", setup},
+	{"status", "", "compare the stream with the search databases and show what waits", status},
 	{"user add", "-login NAME -role ROLE -groups A,B", "add a user; it asks for the password or reads it from a pipe", addUser},
 	{"user disable", "-login NAME", "disable a user and end their sessions", disableUser},
 	{"device add", "-name NAME -camera CAMERA=GROUP ...", "register a device with its cameras and print its key", addDevice},
@@ -315,6 +316,51 @@ func verifyAudit(ctx context.Context, _ []string) error {
 		return err
 	}
 	fmt.Printf("%d records, the chain is intact\n", count)
+	return nil
+}
+
+func status(ctx context.Context, _ []string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cfg, err := env.ParseAs[struct {
+		ClickHouse clickhouse.Config
+		Qdrant     qdrant.Config
+	}]()
+	if err != nil {
+		return err
+	}
+	nc, js, err := openStream()
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+	stream, err := bus.ReadState(ctx, js)
+	if err != nil {
+		return err
+	}
+	events, err := clickhouse.Open(cfg.ClickHouse)
+	if err != nil {
+		return err
+	}
+	defer events.Close()
+	rows, err := events.Count(ctx)
+	if err != nil {
+		return err
+	}
+	index, err := qdrant.Open(cfg.Qdrant)
+	if err != nil {
+		return err
+	}
+	defer index.Close()
+	vectors, err := index.Count(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%d detections in the stream since %s\n", stream.Detections, stream.Since.Local().Format(time.DateTime))
+	fmt.Printf("%d in ClickHouse, %d wait\n", rows, stream.Waiting[bus.IndexEvents])
+	fmt.Printf("%d vectors in Qdrant, %d wait\n", vectors, stream.Waiting[bus.IndexVectors])
+	fmt.Printf("%d wait for the watchlist\n", stream.Waiting[bus.RaiseAlerts])
+	fmt.Printf("%d dead letters\n", stream.DeadLetters)
 	return nil
 }
 

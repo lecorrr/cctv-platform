@@ -119,7 +119,7 @@ func streams(sizes Sizes) []jetstream.StreamConfig {
 
 func consumers() []jetstream.ConsumerConfig {
 	return []jetstream.ConsumerConfig{
-		{Durable: IndexEvents, FilterSubject: detection.Subjects, AckWait: ackWait, MaxAckPending: 20_000},
+		{Durable: IndexEvents, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 20_000},
 		{Durable: IndexVectors, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 5_000},
 		{Durable: RaiseAlerts, FilterSubject: detection.VehicleSubjects, AckWait: alertAckWait, MaxAckPending: 5_000},
 	}

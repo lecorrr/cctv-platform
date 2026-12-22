@@ -211,6 +211,32 @@ func TestAStoppedWorkerLeavesItsBatchToTheNextOne(t *testing.T) {
 	assert.Less(t, time.Since(started), 5*time.Second, "the batch waited for its time to acknowledge")
 }
 
+func TestOtherKindsOfEventsAreLeftAlone(t *testing.T) {
+	n := testenv.StartNATS(t)
+	n.Setup()
+	_, setup := n.Connect("setup")
+	stream, err := setup.Stream(t.Context(), bus.Detections)
+	require.NoError(t, err)
+	_, js := n.Connect("ingest")
+	s := &store{}
+	before := lostMessages(t)
+	_, err = js.Publish(t.Context(), "detections.v1.person.test", []byte("garbage"))
+	require.NoError(t, err)
+	publish(t, js, "a car")
+	_, err = js.Publish(t.Context(), "detections.v1.person.test", []byte("garbage"))
+	require.NoError(t, err)
+	stop := startWorker(t, n, s)
+	eventuallySaved(t, s, []string{"a car"})
+	stop()
+
+	require.NoError(t, stream.Purge(t.Context()))
+	stop = startWorker(t, n, s)
+	time.Sleep(200 * time.Millisecond)
+	stop()
+	assert.Zero(t, lostMessages(t)-before, "the last person was never this consumer's to read")
+	assert.Empty(t, deadLetters(t, n))
+}
+
 func TestALostIndexIsFilledAgain(t *testing.T) {
 	n := testenv.StartNATS(t)
 	n.Setup()

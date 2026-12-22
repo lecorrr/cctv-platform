@@ -217,6 +217,14 @@ func (x *Index) Similar(ctx context.Context, q Query) ([]Match, error) {
 	return matches, nil
 }
 
+func (x *Index) Count(ctx context.Context) (uint64, error) {
+	count, err := x.client.Count(ctx, &qdrant.CountPoints{CollectionName: x.collection, Exact: new(true)})
+	if err != nil {
+		return 0, fmt.Errorf("count in Qdrant: %w", err)
+	}
+	return count, nil
+}
+
 // DeleteBefore applies the retention period, which Qdrant has no rule for.
 func (x *Index) DeleteBefore(ctx context.Context, t time.Time) error {
 	_, err := x.client.Delete(ctx, &qdrant.DeletePoints{

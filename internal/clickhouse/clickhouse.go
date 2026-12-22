@@ -105,6 +105,17 @@ func (s *Store) Insert(ctx context.Context, detections []detection.Detection) er
 	return nil
 }
 
+// Count returns how many different detections are stored. It reads all of them, so it is for the administrator.
+func (s *Store) Count(ctx context.Context) (uint64, error) {
+	var count uint64
+	// The merge that drops repeated rows happens inside a partition, never across them.
+	err := s.conn.QueryRow(ctx, `SELECT count() FROM detections FINAL SETTINGS do_not_merge_across_partitions_select_final = 1`).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("ClickHouse count: %w", err)
+	}
+	return count, nil
+}
+
 // maxPlates is how many different plates a pattern may match before it is refused as too broad.
 const maxPlates = 1000
 

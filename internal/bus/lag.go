@@ -44,23 +44,27 @@ func (l *lagWatch) run(ctx context.Context) {
 }
 
 func (l *lagWatch) check(ctx context.Context) error {
-	consumer, err := l.js.Consumer(ctx, Detections, l.consumer)
-	if err != nil {
-		return err
-	}
+	// The stream comes first, so that the consumer is not blamed for messages that arrive in between.
 	stream, err := l.js.Stream(ctx, Detections)
 	if err != nil {
 		return err
 	}
-	info := consumer.CachedInfo()
+	consumer, err := l.js.Consumer(ctx, Detections, l.consumer)
+	if err != nil {
+		return err
+	}
+	state, info := stream.CachedInfo().State, consumer.CachedInfo()
 	pending.WithLabelValues(l.consumer).Set(float64(info.NumPending + uint64(info.NumAckPending)))
 
 	done, revision, err := l.progress(ctx)
 	if err != nil {
 		return err
 	}
-	gone := max(stream.CachedInfo().State.FirstSeq, 1) - 1
+	gone := max(state.FirstSeq, 1) - 1
 	now := max(info.AckFloor.Stream, gone)
+	if info.NumPending == 0 && info.NumAckPending == 0 {
+		now = max(now, state.LastSeq) // also past messages of other kinds, which are none of its business
+	}
 	if now <= done {
 		return nil
 	}

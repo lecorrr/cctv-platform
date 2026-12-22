@@ -103,7 +103,10 @@ func TestRetention(t *testing.T) {
 	_, err := index.Find(t.Context(), old.ID)
 	require.ErrorIs(t, err, qdrant.ErrNotFound)
 	_, err = index.Find(t.Context(), fresh.ID)
-	assert.NoError(t, err)
+	require.NoError(t, err)
+	count, err := index.Count(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, count)
 }
 
 func TestSetupCanRunAgain(t *testing.T) {

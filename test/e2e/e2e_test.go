@@ -264,7 +264,10 @@ func TestNothingIsLostOrCountedTwice(t *testing.T) {
 	}
 	require.EventuallyWithT(t, func(c *assert.CollectT) { assert.Equal(c, wantSightings, sightings()) }, 90*time.Second, 500*time.Millisecond)
 
-	assert.Contains(t, p.ctl("", "dead-letters", "list"), "0 dead letters")
+	status := p.ctl("", "status")
+	for _, line := range []string{"4000 detections in the stream", "4000 in ClickHouse, 0 wait", "4000 vectors in Qdrant, 0 wait", "\n0 wait for the watchlist", "\n0 dead letters"} {
+		assert.Contains(t, status, line)
+	}
 	assert.Contains(t, p.ctl("", "audit", "verify"), "the chain is intact")
 	for name, cmd := range p.running {
 		require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))

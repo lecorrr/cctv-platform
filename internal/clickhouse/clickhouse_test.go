@@ -189,6 +189,9 @@ func TestADetectionInsertedTwiceIsFoundOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	assert.Equal(t, d, found[0].Detection)
+	count, err := store.Count(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, count)
 }
 
 func TestSearchTextCannotLeaveItsPlace(t *testing.T) {
