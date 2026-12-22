@@ -36,6 +36,17 @@ x-clickhouse: &clickhouse-access
   CLICKHOUSE_USER: cctv
   CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?run make secrets}
 
+x-admin: &admin
+  DATABASE_URL: postgres://cctv_owner:${POSTGRES_PASSWORD:?run make secrets}@postgres:5432/cctv
+  NATS_URL: nats://nats:4222
+  NATS_USER: setup
+  NATS_PASSWORD: ${NATS_SETUP_PASSWORD:?run make secrets}
+  DETECTIONS_MAX_BYTES: ${DETECTIONS_MAX_BYTES:?run make secrets}
+
+x-media: &media-access
+  MEDIA_PLAYBACK_URL: http://mediamtx:9996
+  VIDEO_FOLDER: /videos
+
 x-qdrant: &qdrant-access
   QDRANT_HOST: qdrant
   QDRANT_API_KEY: ${QDRANT_API_KEY:?run make secrets}
@@ -49,12 +60,8 @@ services:
       POSTGRES_DB: cctv
       POSTGRES_USER: cctv_owner
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make secrets}
-      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD:?run make secrets}
-      ALERTER_DB_PASSWORD: ${ALERTER_DB_PASSWORD:?run make secrets}
-      API_DB_PASSWORD: ${API_DB_PASSWORD:?run make secrets}
     volumes:
       - postgres:/var/lib/postgresql
-      - ./deploy/postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
     networks: [backend]
     healthcheck:
       # Over TCP: while the image creates the database, its server listens on the socket only.
@@ -74,6 +81,7 @@ services:
       NATS_INGEST_PASSWORD: ${NATS_INGEST_PASSWORD:?run make secrets}
       NATS_INDEXER_PASSWORD: ${NATS_INDEXER_PASSWORD:?run make secrets}
       NATS_ALERTER_PASSWORD: ${NATS_ALERTER_PASSWORD:?run make secrets}
+      NATS_RECORDER_PASSWORD: ${NATS_RECORDER_PASSWORD:?run make secrets}
       NATS_API_PASSWORD: ${NATS_API_PASSWORD:?run make secrets}
     volumes:
       - nats:/data
@@ -127,16 +135,40 @@ services:
       retries: 30
     logging: *logging
 
+  # Receives and records the video of the cameras. The image has no shell, so the recorder watches its health.
+  mediamtx:
+    image: bluenviron/mediamtx:1.22.1
+    restart: unless-stopped
+    mem_limit: 512m
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MTX_AUTHINTERNALUSERS_0_PASS: ${MEDIA_RECORDER_PASSWORD:?run make secrets}
+      MTX_AUTHINTERNALUSERS_1_PASS: ${MEDIA_API_PASSWORD:?run make secrets}
+      MTX_PATHDEFAULTS_RECORDDELETEAFTER: ${RECORDINGS_MAX_AGE:?run make secrets}
+    volumes:
+      - recordings:/recordings
+      - ./deploy/mediamtx/recorder.yml:/mediamtx.yml:ro
+    networks: [backend, cameras]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    logging: *logging
+
   setup:
     <<: *program
     command: ["cctvctl", "setup"]
-    environment: &admin
-      <<: [*clickhouse-access, *qdrant-access]
-      DATABASE_URL: postgres://cctv_owner:${POSTGRES_PASSWORD}@postgres:5432/cctv
-      NATS_URL: nats://nats:4222
-      NATS_USER: setup
-      NATS_PASSWORD: ${NATS_SETUP_PASSWORD}
-      DETECTIONS_MAX_BYTES: ${DETECTIONS_MAX_BYTES}
+    environment:
+      <<: [*admin, *clickhouse-access, *qdrant-access]
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD:?run make secrets}
+      ALERTER_DB_PASSWORD: ${ALERTER_DB_PASSWORD:?run make secrets}
+      RECORDER_DB_PASSWORD: ${RECORDER_DB_PASSWORD:?run make secrets}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?run make secrets}
+    # The first to mount a new volume decides whom it belongs to.
+    volumes:
+      - recordings:/recordings
+      - videos:/videos
     depends_on:
       postgres: { condition: service_healthy }
       nats: { condition: service_healthy }
@@ -173,18 +205,39 @@ services:
       NATS_USER: alerter
       NATS_PASSWORD: ${NATS_ALERTER_PASSWORD}
 
+  recorder:
+    <<: *service
+    command: ["recorder"]
+    environment:
+      <<: *media-access
+      DATABASE_URL: postgres://cctv_recorder:${RECORDER_DB_PASSWORD}@postgres:5432/cctv
+      NATS_URL: nats://nats:4222
+      NATS_USER: recorder
+      NATS_PASSWORD: ${NATS_RECORDER_PASSWORD}
+      MEDIA_CONTROL_URL: http://mediamtx:9997
+      MEDIA_USER: recorder
+      MEDIA_PASSWORD: ${MEDIA_RECORDER_PASSWORD}
+      CAMERA_SECRET: ${CAMERA_SECRET:?run make secrets}
+      RECORDINGS_MAX_AGE: ${RECORDINGS_MAX_AGE}
+    volumes:
+      - videos:/videos
+
   api:
     <<: *service
     command: ["api"]
     # Checking a password takes 64 MB, up to four at a time.
     mem_limit: 512m
     environment:
-      <<: [*clickhouse-access, *qdrant-access]
+      <<: [*clickhouse-access, *qdrant-access, *media-access]
+      MEDIA_USER: api
+      MEDIA_PASSWORD: ${MEDIA_API_PASSWORD}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       DATABASE_URL: postgres://cctv_api:${API_DB_PASSWORD}@postgres:5432/cctv
       NATS_URL: nats://nats:4222
       NATS_USER: api
       NATS_PASSWORD: ${NATS_API_PASSWORD}
+    volumes:
+      - videos:/videos:ro
     networks: [backend, edge]
     ports:
       - "${API_BIND:?run make secrets}:8480:8080"
@@ -195,8 +248,15 @@ services:
     profiles: [tools]
     entrypoint: ["cctvctl"]
     environment:
-      <<: *admin
+      <<: [*admin, *clickhouse-access, *qdrant-access]
+      CAMERA_SECRET: ${CAMERA_SECRET}
+      VIDEO_FOLDER: /videos
+      DEMO_CAMERA_HOST: camsim:8090
+      DEMO_CAMERA_PASSWORD: ${DEMO_CAMERA_PASSWORD:-}
       TZ: ${TZ:-Europe/Kyiv}
+    volumes:
+      - videos:/videos:ro
+    networks: [backend, cameras]
 
   # docker compose run --rm opcli COMMAND
   opcli:
@@ -218,17 +278,42 @@ services:
       DEVICE_KEY: ${DEMO_DEVICE_KEY:-}
       CAMERAS: ${DEMO_CAMERAS:-}
       RATE: ${DEMO_RATE:-20}
+      CAMERA_PASSWORD: ${DEMO_CAMERA_PASSWORD:-}
+      RTSP_HOST: demo-cameras:8554
+    networks: [backend, cameras]
     depends_on:
       ingest: { condition: service_healthy }
+
+  demo-cameras:
+    image: bluenviron/mediamtx:1.22.1-ffmpeg
+    profiles: [demo]
+    restart: unless-stopped
+    mem_limit: 1g
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MTX_AUTHINTERNALUSERS_1_PASS: ${DEMO_CAMERA_PASSWORD:-}
+    volumes:
+      - ./deploy/mediamtx/demo-cameras.yml:/mediamtx.yml:ro
+    networks: [cameras]
+    depends_on:
+      camsim: { condition: service_healthy }
+    logging: *logging
 
 networks:
   # The databases can be reached by the services only, and cannot reach out.
   backend:
     internal: true
   edge:
+  # From here the recording server reaches the cameras.
+  cameras:
 
 volumes:
   postgres:
   nats:
   clickhouse:
   qdrant:
+  recordings:
+  videos:

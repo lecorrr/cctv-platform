@@ -15,8 +15,8 @@ AGAINST ?= main
 help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-.PHONY: secrets image up demo alerts search audit smoke drill status logs ps down destroy
-secrets: ## create .env with random passwords, once
+.PHONY: secrets image up demo alerts cameras discover video search audit smoke drill status logs ps down destroy
+secrets: ## create .env with random passwords, or add what an update needs
 	@deploy/secrets.sh
 
 image: secrets ## build the image and select it in .env
@@ -24,7 +24,8 @@ image: secrets ## build the image and select it in .env
 	@sed -i '/^VERSION=/d' .env && echo 'VERSION=$(VERSION)' >> .env
 
 up: image ## build and start the platform
-	docker compose up --detach --wait
+	@# After going back to an older version, the services that it does not have are the orphans.
+	docker compose up --detach --wait --remove-orphans
 
 demo: up ## start the platform with a made-up site and traffic
 	@deploy/demo.sh
@@ -32,13 +33,23 @@ demo: up ## start the platform with a made-up site and traffic
 alerts: ## follow the live alerts
 	@$(RUN) opcli alerts
 
+cameras: ## show the cameras and whether they are recorded
+	@$(RUN) opcli cameras
+
+discover: ## search the networks of this machine for ONVIF cameras
+	@docker run --rm --network host cctv-platform:$$(sed -n 's/^VERSION=//p' .env) cctvctl camera discover
+
+video: ## save the video of the newest alert to alert.mp4
+	@$(RUN) --no-TTY opcli video -wait 2m < /dev/null > alert.mp4 || { rm -f alert.mp4; exit 1; }
+	@echo "saved alert.mp4"
+
 search: ## search detections: PLATE=AA1234BB MATCH=exact|pattern|similar
 	@$(RUN) opcli search -plate '$(PLATE)' -match '$(MATCH)' -reason '$(REASON)'
 
 audit: ## show and verify the audit log
 	@$(RUN) opcli audit
 
-smoke: ## check the running demo: an alert, a search, the audit log
+smoke: ## check the running demo: an alert, a search, a video, the audit log
 	@deploy/smoke.sh
 
 drill: ## take the databases of the running demo away one by one and check what still works
@@ -48,7 +59,7 @@ status: ## compare the stream with the search databases
 	@$(RUN) ctl status
 
 logs: ## follow the logs of the services
-	docker compose logs --follow --tail 50 ingest indexer alerter api
+	docker compose logs --follow --tail 50 ingest indexer alerter recorder api mediamtx
 
 ps: ## show the state of the containers
 	docker compose --profile demo ps

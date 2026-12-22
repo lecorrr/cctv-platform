@@ -1,0 +1,38 @@
+# The video side of the made-up cameras. camsim draws their pictures, ffmpeg makes H.264 out of them, and this server
+# offers it over RTSP, as real cameras do.
+
+logLevel: warn
+
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+webrtc: no
+srt: no
+moq: no
+
+# The password of the viewer comes from the environment.
+authInternalUsers:
+  - user: any
+    ips: [127.0.0.1]
+    permissions:
+      - action: publish
+  - user: viewer
+    permissions:
+      - action: read
+
+pathDefaults:
+  # The pictures carry no time, so each gets the moment of its arrival. Without that ffmpeg takes them for 25 a second.
+  runOnInit: >-
+    ffmpeg -loglevel error -f mpjpeg -i http://camsim:8090/pictures/$MTX_PATH
+    -vf settb=1/1000,setpts=(RTCTIME-RTCSTART)/1000 -fps_mode passthrough -enc_time_base 1/1000
+    -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p -g 20 -crf 28
+    -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH
+  runOnInitRestart: yes
+
+paths:
+  bridge-1: {}
+  bridge-2: {}
+  station-1: {}
+  ring-road-1: {}
