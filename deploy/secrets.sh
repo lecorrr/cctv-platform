@@ -8,10 +8,17 @@ fi
 umask 077
 while IFS= read -r line; do
     case "$line" in
-        # The letter in front keeps NATS from reading a password as a number.
-        [A-Z]*=) printf '%ss%s\n' "$line" "$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')" ;;
-        *) printf '%s\n' "$line" ;;
+        [A-Z]*=)
+            random=$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')
+            if [ "${#random}" -ne 40 ]; then
+                echo "cannot make a random password" >&2
+                exit 1
+            fi
+            # The letter in front keeps NATS from reading a password as a number.
+            line="${line}s$random"
+            ;;
     esac
+    printf '%s\n' "$line"
 done < .env.example > .env.tmp
 mv .env.tmp .env
 echo "created .env with random passwords"
