@@ -28,6 +28,9 @@ const usage = `usage: opcli COMMAND
   alerts [-count N] [-wait 1m]                   follow the alerts, or stop after N of them or after a time
   search [-plate TEXT] [-match exact|pattern|similar] [-colour C] [-class C] [-hours H] -reason TEXT
   similar -detection ID [-hours H] -reason TEXT  vehicles that look like the one in a detection
+  cameras                                        the cameras and whether they are recorded
+  video [-alert ID] [-wait 1m] > FILE.mp4        the video of an alert, or of the newest one that has a video
+  play -camera NAME -from TIME [-seconds N] -reason TEXT > FILE.mp4   a part of a recording
   audit                                          the newest audit records and the check of the log (auditors)`
 
 type config struct {
@@ -50,7 +53,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	commands := map[string]func(context.Context, *client, []string) error{"alerts": alerts, "search": searchDetections, "similar": similar, "audit": audit}
+	commands := map[string]func(context.Context, *client, []string) error{
+		"alerts": alerts, "search": searchDetections, "similar": similar, "cameras": cameras, "video": alertVideo, "play": play, "audit": audit,
+	}
 	if len(args) == 0 || commands[args[0]] == nil {
 		return errors.New(usage)
 	}

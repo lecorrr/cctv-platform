@@ -30,7 +30,6 @@ import (
 
 	"github.com/lecorrr/cctv-platform/internal/access"
 	"github.com/lecorrr/cctv-platform/internal/alert"
-	"github.com/lecorrr/cctv-platform/internal/audit"
 	"github.com/lecorrr/cctv-platform/internal/bus"
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
 	"github.com/lecorrr/cctv-platform/internal/operator"
@@ -52,10 +51,16 @@ var commands = []command{
 	{"device add", "-name NAME -camera CAMERA=GROUP ...", "register a device with its cameras and print its key", addDevice},
 	{"device revoke", "-name NAME", "refuse a device from now on", revokeDevice},
 	{"device new-key", "-name NAME", "replace the key of a device, or bring a revoked one back, and print the key", replaceDeviceKey},
+	{"camera discover", "[-wait 3s]", "find cameras on the network through ONVIF", discoverCameras},
+	{"camera connect", "-camera NAME -onvif ADDRESS|-rtsp URL -user USER", "record a camera; it asks for the camera's password", connectCamera},
+	{"camera disconnect", "-camera NAME", "stop recording a camera", disconnectCamera},
+	{"camera list", "", "show the cameras and whether they are recorded", listCameras},
 	{"audit verify", "", "check that no audit record was changed or removed", verifyAudit},
+	{"videos verify", "", "check that the videos of alerts are the ones that were stored", verifyVideos},
 	{"reindex", "events|vectors", "fill ClickHouse or Qdrant again from the detections in the stream", reindex},
 	{"dead-letters list", "", "show the messages that could not be processed", listDeadLetters},
 	{"dead-letters replay", "", "process them again, after the cause is fixed", replayDeadLetters},
+	{"demo video", "", "connect the cameras of camsim", demoVideo},
 	{"demo", "", "register a made-up site for camsim and print its settings", demo},
 	{"health", "URL", "succeed when the URL answers 200; for container health checks", health},
 }
@@ -110,12 +115,22 @@ func setup(ctx context.Context, _ []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	cfg, err := env.ParseAs[struct {
-		Database   database
+		Database database
+		Roles    struct {
+			Ingest   string `env:"INGEST_DB_PASSWORD,required,unset"`
+			Alerter  string `env:"ALERTER_DB_PASSWORD,required,unset"`
+			Recorder string `env:"RECORDER_DB_PASSWORD,required,unset"`
+			API      string `env:"API_DB_PASSWORD,required,unset"`
+		}
 		Sizes      bus.Sizes
 		ClickHouse clickhouse.Config
 		Qdrant     qdrant.Config
 	}]()
 	if err != nil {
+		return err
+	}
+	roles := map[string]string{"cctv_ingest": cfg.Roles.Ingest, "cctv_alerter": cfg.Roles.Alerter, "cctv_recorder": cfg.Roles.Recorder, "cctv_api": cfg.Roles.API}
+	if err := postgres.SetUpRoles(ctx, cfg.Database.URL, roles); err != nil {
 		return err
 	}
 	if err := postgres.Migrate(ctx, cfg.Database.URL); err != nil {
@@ -300,29 +315,6 @@ func changeDevice(ctx context.Context, command string, args []string, change fun
 	return change(store, *name)
 }
 
-func verifyAudit(ctx context.Context, _ []string) error {
-	store, err := openStore(ctx)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	nc, js, err := openStream()
-	if err != nil {
-		return err
-	}
-	defer nc.Close()
-	head, err := bus.LastAuditHead(ctx, js)
-	if err != nil {
-		return err
-	}
-	count, err := audit.Verify(func(check func(audit.Record) error) error { return store.EachAuditRecord(ctx, check) }, head)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("%d records, the chain is intact\n", count)
-	return nil
-}
-
 func status(ctx context.Context, _ []string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -360,7 +352,16 @@ func status(ctx context.Context, _ []string) error {
 	fmt.Printf("%s vectors in Qdrant, %d wait\n", number(vectors, noVectors), stream.Waiting[bus.IndexVectors])
 	fmt.Printf("%d wait for the watchlist\n", stream.Waiting[bus.RaiseAlerts])
 	fmt.Printf("%d dead letters\n", stream.DeadLetters)
-	return errors.Join(noRows, noVectors)
+	store, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	videos, noVideos := store.CountVideos(ctx)
+	if noVideos == nil {
+		fmt.Printf("%d videos of alerts, %d still to come, %d without a recording\n", videos[alert.VideoStored], videos[alert.VideoPending], videos[alert.VideoMissing])
+	}
+	return errors.Join(noRows, noVectors, noVideos)
 }
 
 func number(count uint64, err error) string {
@@ -426,10 +427,8 @@ func demo(ctx context.Context, _ []string) error {
 	}
 	defer store.Close()
 	var cameras []postgres.NewCamera
-	for _, group := range []string{"Bridge", "Station", "Ring road"} {
-		for i := range 4 {
-			cameras = append(cameras, postgres.NewCamera{Name: fmt.Sprintf("%s %d", group, i+1), Group: group})
-		}
+	for _, c := range sim.Cameras() {
+		cameras = append(cameras, postgres.NewCamera{Name: c.Name, Group: c.Group})
 	}
 	key, password := newDeviceKey(), rand.Text()
 	ids, err := store.AddDevice(ctx, actor(), "demo server", key, cameras)
