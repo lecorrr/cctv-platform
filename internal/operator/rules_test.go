@@ -46,7 +46,7 @@ func TestTheContractsAgreeOnClassesAndColours(t *testing.T) {
 func TestPasswordRules(t *testing.T) {
 	for _, weak := range []string{"", "short", "fourteen chars", "my name is olena indeed"} {
 		_, err := HashPassword("olena", weak)
-		assert.Error(t, err, "%q", weak)
+		require.Error(t, err, "%q", weak)
 	}
 	_, err := HashPassword("olena", "correct horse battery")
 	assert.NoError(t, err)

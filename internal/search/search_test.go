@@ -36,9 +36,9 @@ func TestWindowsOfAnEmptyRange(t *testing.T) {
 }
 
 func TestCheckRange(t *testing.T) {
-	assert.NoError(t, search.CheckRange(end.Add(-search.MaxRange), end))
-	assert.ErrorIs(t, search.CheckRange(end.Add(-search.MaxRange-time.Second), end), search.ErrInvalid)
-	assert.ErrorIs(t, search.CheckRange(end, end), search.ErrInvalid)
+	require.NoError(t, search.CheckRange(end.Add(-search.MaxRange), end))
+	require.ErrorIs(t, search.CheckRange(end.Add(-search.MaxRange-time.Second), end), search.ErrInvalid)
+	require.ErrorIs(t, search.CheckRange(end, end), search.ErrInvalid)
 	assert.ErrorIs(t, search.CheckRange(end, end.Add(-time.Hour)), search.ErrInvalid)
 }
 

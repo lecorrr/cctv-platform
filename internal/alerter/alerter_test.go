@@ -95,7 +95,7 @@ func TestDetectionsWaitForTheWatchlist(t *testing.T) {
 	store.set(true)
 	a, _ := start(t, store)
 	seen := []detection.Detection{read("AA1234BB", 0.99)}
-	assert.Error(t, a.Handle(t.Context(), seen), "an empty list would swallow the detection")
+	require.Error(t, a.Handle(t.Context(), seen), "an empty list would swallow the detection")
 	store.set(false, "AA1234BB")
 	ready(t, a)
 	require.NoError(t, a.Handle(t.Context(), seen))

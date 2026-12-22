@@ -2,7 +2,6 @@ package audit_test
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -65,7 +64,7 @@ func TestTamperingShowsAtTheRecord(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			err := verify(tamper(chain(10)))
 			var broken *audit.BrokenError
-			require.True(t, errors.As(err, &broken), "got %v", err)
+			require.ErrorAs(t, err, &broken)
 			want := int64(5)
 			if name == "rewritten with a fresh hash" {
 				want = 6 // the forged record is consistent in itself; the next one gives it away

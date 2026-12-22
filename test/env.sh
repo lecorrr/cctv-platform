@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Where the databases of test/compose.yaml are. For "make test-integration" and "make bench".
 export TEST_POSTGRES_URL=postgres://postgres:test@127.0.0.1:18432/postgres
 export TEST_CLICKHOUSE_ADDR=127.0.0.1:19000 TEST_CLICKHOUSE_USER=test TEST_CLICKHOUSE_PASSWORD=test

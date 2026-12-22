@@ -57,6 +57,6 @@ func TestPublishFailsWhileNATSIsAway(t *testing.T) {
 	n.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	assert.Error(t, bus.Publish(ctx, js, []bus.Message{{Subject: subject, ID: "1", Data: []byte("x")}}))
+	require.Error(t, bus.Publish(ctx, js, []bus.Message{{Subject: subject, ID: "1", Data: []byte("x")}}))
 	n.Start()
 }

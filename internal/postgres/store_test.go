@@ -164,7 +164,7 @@ func TestASightingFromAnUnknownCameraIsRefused(t *testing.T) {
 	changed, err := s.alerter.RecordSighting(t.Context(), alert.Sighting{
 		DetectionID: uuid.New(), WatchEntryID: s.watch(t, "AA1234BB"), CameraID: uuid.New(), PlateRead: "AA1234BB", SeenAt: noon,
 	})
-	assert.ErrorIs(t, err, postgres.ErrRefused)
+	require.ErrorIs(t, err, postgres.ErrRefused)
 	assert.False(t, changed)
 }
 
@@ -182,7 +182,7 @@ func TestOnlyOneOperatorGetsAnAlert(t *testing.T) {
 		}()
 	}
 	results := []error{<-errs, <-errs}
-	assert.Equal(t, 1, len(slices.DeleteFunc(slices.Clone(results), func(err error) bool { return err != nil })), "%v", results)
+	assert.Len(t, slices.DeleteFunc(slices.Clone(results), func(err error) bool { return err != nil }), 1, "%v", results)
 	assert.True(t, errors.Is(results[0], postgres.ErrConflict) || errors.Is(results[1], postgres.ErrConflict))
 }
 
@@ -197,7 +197,7 @@ func TestClosingAnAlert(t *testing.T) {
 	assert.Equal(t, alert.Closed, closed.Status)
 	assert.Equal(t, "olena", *closed.ClosedBy)
 	_, err = s.api.AcknowledgeAlert(t.Context(), s.olena, "", id)
-	assert.ErrorIs(t, err, postgres.ErrConflict)
+	require.ErrorIs(t, err, postgres.ErrConflict)
 
 	s.see(t, entry, s.north, noon.Add(time.Minute))
 	assert.Len(t, s.alerts(t, s.olena), 2, "a sighting after the closing is a new alert")
@@ -210,11 +210,11 @@ func TestUsersSeeOnlyTheirCameras(t *testing.T) {
 
 	assert.Empty(t, s.alerts(t, s.petro))
 	_, err := s.api.Alert(t.Context(), s.petro.ID, id)
-	assert.ErrorIs(t, err, postgres.ErrNotFound)
+	require.ErrorIs(t, err, postgres.ErrNotFound)
 	_, err = s.api.AcknowledgeAlert(t.Context(), s.petro, "", id)
-	assert.ErrorIs(t, err, postgres.ErrNotFound)
+	require.ErrorIs(t, err, postgres.ErrNotFound)
 	_, err = s.api.CloseAlert(t.Context(), s.petro, "", id, "no_action", "")
-	assert.ErrorIs(t, err, postgres.ErrNotFound)
+	require.ErrorIs(t, err, postgres.ErrNotFound)
 
 	cameras, err := s.api.VisibleCameras(t.Context(), s.petro.ID)
 	require.NoError(t, err)
@@ -236,11 +236,11 @@ func TestDeviceKeysAreRevokedAndReplaced(t *testing.T) {
 
 	require.NoError(t, s.owner.RevokeDevice(t.Context(), "admin", "gate server"))
 	assert.Empty(t, keys())
-	assert.ErrorIs(t, s.owner.RevokeDevice(t.Context(), "admin", "gate server"), postgres.ErrNotFound)
+	require.ErrorIs(t, s.owner.RevokeDevice(t.Context(), "admin", "gate server"), postgres.ErrNotFound)
 
 	require.NoError(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "gate server", "new key"))
 	assert.Equal(t, [][32]byte{sha256.Sum256([]byte("new key"))}, keys())
-	assert.ErrorIs(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "another server", "x"), postgres.ErrNotFound)
+	require.ErrorIs(t, s.owner.ReplaceDeviceKey(t.Context(), "admin", "another server", "x"), postgres.ErrNotFound)
 
 	records, err := s.owner.AuditRecords(t.Context(), postgres.AuditFilter{Limit: 2})
 	require.NoError(t, err)
@@ -254,7 +254,7 @@ func TestAPlateIsWatchedOnce(t *testing.T) {
 	first := s.watch(t, "AA1234BB")
 	again := postgres.NewWatchEntry{Plate: "AA1234BB", Reason: "stolen, case 17-2026", Priority: alert.Normal}
 	_, err := s.api.AddWatchEntry(t.Context(), s.petro, "", again)
-	assert.ErrorIs(t, err, postgres.ErrConflict)
+	require.ErrorIs(t, err, postgres.ErrConflict)
 
 	require.NoError(t, s.db.Exec(`UPDATE watch_entries SET created_at = now() - interval '2 h', expires_at = now() - interval '1 h'`))
 	plates, err := s.alerter.WatchedPlates(t.Context())
@@ -291,11 +291,11 @@ func TestSessions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, s.olena, user)
 	_, err = s.api.SessionUser(t.Context(), "token-2")
-	assert.ErrorIs(t, err, postgres.ErrNotFound)
+	require.ErrorIs(t, err, postgres.ErrNotFound)
 
 	require.NoError(t, s.owner.DisableUser(t.Context(), "setup", "olena"))
 	_, err = s.api.SessionUser(t.Context(), "token-1")
-	assert.ErrorIs(t, err, postgres.ErrNotFound, "disabling a user ends the sessions")
+	require.ErrorIs(t, err, postgres.ErrNotFound, "disabling a user ends the sessions")
 
 	require.NoError(t, s.api.CreateSession(t.Context(), s.petro, "token-3", time.Now().Add(200*time.Millisecond), ""))
 	require.Eventually(t, func() bool {
@@ -326,7 +326,7 @@ func TestAuditChainHoldsUnderConcurrentWriters(t *testing.T) {
 func TestAuditLogOnlyGrows(t *testing.T) {
 	s := newSite(t)
 	for _, sql := range []string{`UPDATE audit_records SET actor = 'x'`, `DELETE FROM audit_records`, `TRUNCATE audit_records`} {
-		assert.ErrorContains(t, s.db.Exec(sql), "is not allowed", sql)
+		require.ErrorContains(t, s.db.Exec(sql), "is not allowed", sql)
 	}
 	// The owner can switch the trigger off. The chain shows what was done then.
 	require.NoError(t, s.db.Exec(`ALTER TABLE audit_records DISABLE TRIGGER audit_records_only_grow`))

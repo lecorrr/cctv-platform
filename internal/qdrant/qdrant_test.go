@@ -101,7 +101,7 @@ func TestRetention(t *testing.T) {
 	require.NoError(t, index.Upsert(t.Context(), []detection.Detection{old, fresh}))
 	require.NoError(t, index.DeleteBefore(t.Context(), now.Add(-92*24*time.Hour)))
 	_, err := index.Find(t.Context(), old.ID)
-	assert.ErrorIs(t, err, qdrant.ErrNotFound)
+	require.ErrorIs(t, err, qdrant.ErrNotFound)
 	_, err = index.Find(t.Context(), fresh.ID)
 	assert.NoError(t, err)
 }

@@ -62,8 +62,7 @@ func (s *server) VerifyAuditLog(ctx context.Context, _ operatorapi.VerifyAuditLo
 	}
 	count, err := audit.Verify(func(check func(audit.Record) error) error { return s.Store.EachAuditRecord(ctx, check) }, head)
 	answer := operatorapi.VerifyAuditLog200JSONResponse{Valid: err == nil, Records: count}
-	var broken *audit.BrokenError
-	if errors.As(err, &broken) {
+	if broken, ok := errors.AsType[*audit.BrokenError](err); ok {
 		s.Log.Error("the audit log was tampered with", "record", broken.Seq, "problem", broken.Problem)
 		answer.BrokenAt, answer.Problem = &broken.Seq, &broken.Problem
 		return answer, nil

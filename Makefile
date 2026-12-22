@@ -1,5 +1,6 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BUF := npx --yes @bufbuild/buf@1.76.0
+GOLANGCI := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 CODEGEN := go tool -modfile=tools/go.mod oapi-codegen
 RUN := docker compose --progress quiet run --rm
 TEST_COMPOSE := docker compose --file test/compose.yaml
@@ -7,12 +8,13 @@ TEST_COMPOSE := docker compose --file test/compose.yaml
 PLATE ?=
 MATCH ?= similar
 REASON ?= demo search from the terminal
+AGAINST ?= main
 
 .PHONY: help
 help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-.PHONY: secrets image up demo alerts search audit logs ps down destroy
+.PHONY: secrets image up demo alerts search audit smoke logs ps down destroy
 secrets: ## create .env with random passwords, once
 	@deploy/secrets.sh
 
@@ -35,6 +37,11 @@ search: ## search detections: PLATE=AA1234BB MATCH=exact|pattern|similar
 audit: ## show and verify the audit log
 	@$(RUN) opcli audit
 
+smoke: ## check the running demo: alerts, a search, the audit log
+	timeout 120 $(RUN) opcli alerts -count 3
+	$(RUN) opcli search -plate '*A*' -match pattern -reason 'smoke test of the stack' | grep -v '^0 detections'
+	LOGIN=iryna $(RUN) opcli audit | grep 'the chain is intact'
+
 logs: ## follow the logs of the services
 	docker compose logs --follow --tail 50 ingest indexer alerter api
 
@@ -48,13 +55,18 @@ destroy: ## stop everything and delete the data and the passwords
 	docker compose --profile demo down --volumes
 	rm -f .env
 
-.PHONY: check test test-integration generate lint bench
-check: lint test ## lint and run the tests that need no databases
+.PHONY: check lint lint-contracts breaking test test-integration generate bench
+check: lint lint-contracts test ## lint and run the tests that need no databases
 
-lint: ## vet, golangci-lint and the contracts
-	go vet -tags integration ./...
-	golangci-lint run --build-tags integration
+lint: ## lint the code
+	$(GOLANGCI) run
+
+lint-contracts: ## lint the contracts of the events and the two APIs
 	$(BUF) lint
+	REDOCLY_TELEMETRY=off npx --yes @redocly/cli@2.98.0 lint api/openapi/ingest.yaml api/openapi/operator.yaml
+
+breaking: ## compare the events with those of another commit: AGAINST=main
+	$(BUF) breaking --against '.git#ref=$(AGAINST)'
 
 test: ## run the tests that need no databases
 	go test -race ./...

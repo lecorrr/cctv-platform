@@ -44,15 +44,17 @@ type Service struct {
 // Main reads the configuration from the environment and starts the process. setup wires it and returns; the
 // parts it passed to Go keep running until a signal arrives or one of them fails.
 func Main[C any](name string, setup func(*Service, C) error) {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", name, "version", Version)
-	if err := run(name, setup, log); err != nil {
-		log.Error("stopped", "error", err)
+	if err := run(name, setup); err != nil {
+		newLog(name, slog.LevelInfo).Error("stopped", "error", err)
 		os.Exit(1)
 	}
-	log.Info("stopped")
 }
 
-func run[C any](name string, setup func(*Service, C) error, log *slog.Logger) error {
+func newLog(name string, level slog.Level) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})).With("service", name, "version", Version)
+}
+
+func run[C any](name string, setup func(*Service, C) error) error {
 	base, err := env.ParseAs[settings]()
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
@@ -61,7 +63,7 @@ func run[C any](name string, setup func(*Service, C) error, log *slog.Logger) er
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
 	}
-	log = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: base.LogLevel})).With("service", name, "version", Version)
+	log := newLog(name, base.LogLevel)
 	slog.SetDefault(log) // some libraries use it
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -81,6 +83,9 @@ func run[C any](name string, setup func(*Service, C) error, log *slog.Logger) er
 	go func() { done <- group.Wait() }()
 	select {
 	case err := <-done:
+		if err == nil {
+			log.Info("stopped")
+		}
 		return err
 	case <-time.After(stopTimeout):
 		return errors.New("some parts did not stop in time")

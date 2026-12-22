@@ -1,0 +1,7 @@
+extends: [recommended]
+rules:
+  # Every operation describes its errors in the "default" response, a problem document.
+  operation-4xx-response: off
+  # The APIs are not published.
+  info-license: off
+  tag-description: off

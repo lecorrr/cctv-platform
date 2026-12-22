@@ -39,7 +39,7 @@ func StartClickHouse(t *testing.T) clickhouse.Config {
 		if err := admin.Exec(ctx, "DROP DATABASE "+cfg.Database); err != nil {
 			t.Errorf("drop %s: %v", cfg.Database, err)
 		}
-		admin.Close()
+		_ = admin.Close()
 	})
 	require.NoError(t, clickhouse.Migrate(ctx, cfg))
 	return cfg

@@ -138,8 +138,7 @@ func (w *Worker[T]) process(ctx context.Context, batch []received[T], log *slog.
 			w.giveBack(batch, log)
 			return
 		}
-		var permanent *permanentError
-		if errors.As(err, &permanent) {
+		if _, permanent := errors.AsType[*permanentError](err); permanent {
 			if len(batch) == 1 {
 				w.bury(ctx, batch[0].msg, err, log)
 				return

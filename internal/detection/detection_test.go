@@ -82,7 +82,7 @@ func TestCheckTimes(t *testing.T) {
 	for _, seen := range []time.Time{received, received.Add(-31 * 24 * time.Hour), received.Add(5 * time.Minute)} {
 		d.SeenAt = seen
 		_, err := detection.FromProto(d.ToProto())
-		assert.NoError(t, err, seen)
+		require.NoError(t, err, seen)
 	}
 	for _, seen := range []time.Time{
 		received.Add(-31*24*time.Hour - time.Second), received.Add(5*time.Minute + time.Second),
@@ -114,8 +114,8 @@ func TestNewAppearanceRefusesVectorsWithoutDirection(t *testing.T) {
 		"zeros": make([]float32, detection.VectorSize), "nan": nan, "infinite": inf, "short": ones()[:255], "missing": nil,
 	} {
 		_, err := detection.NewAppearance("reid-v1", vector)
-		assert.ErrorIs(t, err, detection.ErrInvalid, name)
+		require.ErrorIs(t, err, detection.ErrInvalid, name)
 	}
 	_, err := detection.NewAppearance("", ones())
-	assert.ErrorIs(t, err, detection.ErrInvalid)
+	require.ErrorIs(t, err, detection.ErrInvalid)
 }

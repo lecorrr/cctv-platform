@@ -42,7 +42,7 @@ func Open(cfg Config) (*Index, error) {
 		SkipCompatibilityCheck: true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("Qdrant: %w", err)
+		return nil, fmt.Errorf("connect to Qdrant: %w", err)
 	}
 	return &Index{client: client, collection: cfg.Collection}, nil
 }
@@ -53,7 +53,7 @@ func (x *Index) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if _, err := x.client.HealthCheck(ctx); err != nil {
-		return fmt.Errorf("Qdrant: %w", err)
+		return fmt.Errorf("connect to Qdrant: %w", err)
 	}
 	return nil
 }
@@ -62,7 +62,7 @@ func (x *Index) Ping(ctx context.Context) error {
 func (x *Index) Setup(ctx context.Context) error {
 	exists, err := x.client.CollectionExists(ctx, x.collection)
 	if err != nil {
-		return fmt.Errorf("Qdrant setup: %w", err)
+		return fmt.Errorf("set up Qdrant: %w", err)
 	}
 	if !exists {
 		err := x.client.CreateCollection(ctx, &qdrant.CreateCollection{
@@ -70,7 +70,7 @@ func (x *Index) Setup(ctx context.Context) error {
 			VectorsConfig:  qdrant.NewVectorsConfig(&qdrant.VectorParams{Size: detection.VectorSize, Distance: qdrant.Distance_Cosine}),
 		})
 		if err != nil {
-			return fmt.Errorf("Qdrant setup: %w", err)
+			return fmt.Errorf("set up Qdrant: %w", err)
 		}
 	}
 	// Every search filters by these fields. An indexed field gets links of its own in the graph, so a narrow
@@ -78,19 +78,19 @@ func (x *Index) Setup(ctx context.Context) error {
 	for _, index := range []*qdrant.CreateFieldIndexCollection{
 		{
 			FieldName: fieldModel, FieldType: qdrant.FieldType_FieldTypeKeyword.Enum(),
-			FieldIndexParams: qdrant.NewPayloadIndexParamsKeyword(&qdrant.KeywordIndexParams{IsTenant: qdrant.PtrOf(true)}),
+			FieldIndexParams: qdrant.NewPayloadIndexParamsKeyword(&qdrant.KeywordIndexParams{IsTenant: new(true)}),
 		},
 		{FieldName: fieldCamera, FieldType: qdrant.FieldType_FieldTypeUuid.Enum()},
 		{
 			FieldName: fieldSeenAt, FieldType: qdrant.FieldType_FieldTypeInteger.Enum(),
 			FieldIndexParams: qdrant.NewPayloadIndexParamsInt(&qdrant.IntegerIndexParams{
-				Lookup: qdrant.PtrOf(false), Range: qdrant.PtrOf(true), IsPrincipal: qdrant.PtrOf(true),
+				Lookup: new(false), Range: new(true), IsPrincipal: new(true),
 			}),
 		},
 	} {
-		index.CollectionName, index.Wait = x.collection, qdrant.PtrOf(true)
+		index.CollectionName, index.Wait = x.collection, new(true)
 		if _, err := x.client.CreateFieldIndex(ctx, index); err != nil {
-			return fmt.Errorf("Qdrant setup: index %s: %w", index.FieldName, err)
+			return fmt.Errorf("set up Qdrant: index %s: %w", index.FieldName, err)
 		}
 	}
 	return nil
@@ -118,9 +118,9 @@ func (x *Index) Upsert(ctx context.Context, detections []detection.Detection) er
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	_, err := x.client.Upsert(ctx, &qdrant.UpsertPoints{CollectionName: x.collection, Points: points, Wait: qdrant.PtrOf(true)})
+	_, err := x.client.Upsert(ctx, &qdrant.UpsertPoints{CollectionName: x.collection, Points: points, Wait: new(true)})
 	if err != nil {
-		return fmt.Errorf("Qdrant upsert: %w", err)
+		return fmt.Errorf("store in Qdrant: %w", err)
 	}
 	return nil
 }
@@ -136,11 +136,11 @@ type Point struct {
 func pointFrom(id *qdrant.PointId, payload map[string]*qdrant.Value) (Point, error) {
 	pointID, err := uuid.Parse(id.GetUuid())
 	if err != nil {
-		return Point{}, fmt.Errorf("Qdrant point id: %w", err)
+		return Point{}, fmt.Errorf("point id in Qdrant: %w", err)
 	}
 	cameraID, err := uuid.Parse(payload[fieldCamera].GetStringValue())
 	if err != nil {
-		return Point{}, fmt.Errorf("Qdrant point %s: camera: %w", pointID, err)
+		return Point{}, fmt.Errorf("point %s in Qdrant: camera: %w", pointID, err)
 	}
 	return Point{
 		ID: pointID, CameraID: cameraID, Model: payload[fieldModel].GetStringValue(),
@@ -156,7 +156,7 @@ func (x *Index) Find(ctx context.Context, id uuid.UUID) (Point, error) {
 		CollectionName: x.collection, Ids: []*qdrant.PointId{qdrant.NewID(id.String())}, WithPayload: qdrant.NewWithPayload(true),
 	})
 	if err != nil {
-		return Point{}, fmt.Errorf("Qdrant get: %w", err)
+		return Point{}, fmt.Errorf("read from Qdrant: %w", err)
 	}
 	if len(points) == 0 {
 		return Point{}, ErrNotFound
@@ -197,14 +197,14 @@ func (x *Index) Similar(ctx context.Context, q Query) ([]Match, error) {
 			qdrant.NewMatch(fieldModel, q.Like.Model),
 			qdrant.NewMatchKeywords(fieldCamera, cameras...),
 			qdrant.NewRange(fieldSeenAt, &qdrant.Range{
-				Gte: qdrant.PtrOf(float64(q.From.UnixMilli())), Lt: qdrant.PtrOf(float64(q.To.UnixMilli())),
+				Gte: new(float64(q.From.UnixMilli())), Lt: new(float64(q.To.UnixMilli())),
 			}),
 		}},
-		Limit:       qdrant.PtrOf(uint64(q.Limit)),
+		Limit:       new(uint64(q.Limit)),
 		WithPayload: qdrant.NewWithPayload(true),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("Qdrant search: %w", err)
+		return nil, fmt.Errorf("search Qdrant: %w", err)
 	}
 	matches := make([]Match, len(found))
 	for i, f := range found {
@@ -222,12 +222,12 @@ func (x *Index) DeleteBefore(ctx context.Context, t time.Time) error {
 	_, err := x.client.Delete(ctx, &qdrant.DeletePoints{
 		CollectionName: x.collection,
 		Points: qdrant.NewPointsSelectorFilter(&qdrant.Filter{Must: []*qdrant.Condition{
-			qdrant.NewRange(fieldSeenAt, &qdrant.Range{Lt: qdrant.PtrOf(float64(t.UnixMilli()))}),
+			qdrant.NewRange(fieldSeenAt, &qdrant.Range{Lt: new(float64(t.UnixMilli()))}),
 		}}),
-		Wait: qdrant.PtrOf(true),
+		Wait: new(true),
 	})
 	if err != nil {
-		return fmt.Errorf("Qdrant delete: %w", err)
+		return fmt.Errorf("delete from Qdrant: %w", err)
 	}
 	return nil
 }

@@ -1,0 +1,74 @@
+version: "2"
+
+run:
+  build-tags: [integration]
+
+linters:
+  enable:
+    - bodyclose
+    - depguard
+    - errorlint
+    - gosec
+    - intrange
+    - misspell
+    - modernize
+    - nilerr
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - testifylint
+    - unconvert
+    - unparam
+    - usetesting
+  exclusions:
+    presets: [std-error-handling]
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx, unparam]
+  settings:
+    gosec:
+      excludes:
+        - G115 # the conversions are of lengths and of the program's own counters
+        - G404 # chance is for retries and made-up traffic; keys come from crypto/rand
+    depguard:
+      rules:
+        # The rules of the domain are tested without a database and without a network, see ARCHITECTURE.md.
+        core:
+          files:
+            - "**/internal/{access,alert,audit,detection,plate,search,watchlist}/*.go"
+          deny:
+            - pkg: github.com/lecorrr/cctv-platform/internal/bus
+              desc: the core does not know how messages travel
+            - pkg: github.com/lecorrr/cctv-platform/internal/clickhouse
+              desc: the core does not know where detections are kept
+            - pkg: github.com/lecorrr/cctv-platform/internal/postgres
+              desc: the core does not know where records are kept
+            - pkg: github.com/lecorrr/cctv-platform/internal/qdrant
+              desc: the core does not know where vectors are kept
+            - pkg: github.com/nats-io
+              desc: use internal/bus from a service
+            - pkg: net/http
+              desc: the core does not talk to the network
+        # A database package that needs another one means that two of them share a job.
+        adapters:
+          files:
+            - "**/internal/clickhouse/*.go"
+            - "**/internal/postgres/*.go"
+            - "**/internal/qdrant/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/lecorrr/cctv-platform/internal/bus
+              desc: adapters do not know each other
+            - pkg: github.com/lecorrr/cctv-platform/internal/clickhouse$
+              desc: adapters do not know each other
+            - pkg: github.com/lecorrr/cctv-platform/internal/postgres$
+              desc: adapters do not know each other
+            - pkg: github.com/lecorrr/cctv-platform/internal/qdrant$
+              desc: adapters do not know each other
+
+formatters:
+  enable: [gofmt, goimports]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

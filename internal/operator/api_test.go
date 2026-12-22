@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -193,9 +194,7 @@ func vector(seed uint64) []float32 {
 
 func lastDay(changes object) object {
 	body := object{"from": time.Now().Add(-24 * time.Hour).Format(time.RFC3339), "to": time.Now().Add(time.Minute).Format(time.RFC3339), "reason": "case 17-2026, stolen car"}
-	for k, v := range changes {
-		body[k] = v
-	}
+	maps.Copy(body, changes)
 	return body
 }
 
@@ -404,7 +403,7 @@ func (i *installation) follow(token, lastEventID string) (events <-chan string, 
 	if lastEventID != "" {
 		req.Header.Set("Last-Event-ID", lastEventID)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := http.DefaultClient.Do(req) //nolint:bodyclose // closed when the events end, below
 	require.NoError(i.t, err)
 	require.Equal(i.t, http.StatusOK, resp.StatusCode)
 	assert.Equal(i.t, "text/event-stream", resp.Header.Get("Content-Type"))

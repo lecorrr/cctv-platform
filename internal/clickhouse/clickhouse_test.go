@@ -3,6 +3,7 @@
 package clickhouse_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -212,7 +213,7 @@ func TestRetentionMatchesTheLongestSearch(t *testing.T) {
 	for ; rows.Next(); tables++ {
 		var name, engine string
 		require.NoError(t, rows.Scan(&name, &engine))
-		assert.Contains(t, engine, "toIntervalDay("+time.Duration(search.MaxRange / 24).String()[:2]+")", name)
+		assert.Contains(t, engine, fmt.Sprintf("toIntervalDay(%d)", search.MaxRange/(24*time.Hour)), name)
 	}
 	require.NoError(t, rows.Err())
 	assert.Equal(t, 3, tables)
