@@ -179,6 +179,7 @@ services:
     mem_limit: 512m
     environment:
       <<: [*clickhouse-access, *qdrant-access]
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       DATABASE_URL: postgres://cctv_api:${API_DB_PASSWORD}@postgres:5432/cctv
       NATS_URL: nats://nats:4222
       NATS_USER: api

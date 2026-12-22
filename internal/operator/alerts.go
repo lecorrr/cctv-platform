@@ -156,7 +156,6 @@ func (s *server) streamHandler() http.Handler {
 			return out.Flush()
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-store")
 		if err := send(": connected\n\n"); err != nil {
 			return
 		}

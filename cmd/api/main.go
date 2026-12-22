@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -21,6 +22,8 @@ type config struct {
 	NATS        bus.Config
 	ClickHouse  clickhouse.Config
 	Qdrant      qdrant.Config
+	// Networks of the reverse proxies in front of the API.
+	TrustedProxies []netip.Prefix `env:"TRUSTED_PROXIES"`
 }
 
 func main() { service.Main("api", setup) }
@@ -48,7 +51,8 @@ func setup(s *service.Service, cfg config) error {
 	}
 	outbox := relay.New(store, js, s.Log)
 	deps := operator.Dependencies{
-		Store: store, Events: events, Vectors: vectors, NATS: nc, Stream: js, Announce: outbox.Wake, Log: s.Log,
+		Store: store, Events: events, Vectors: vectors, NATS: nc, Stream: js, Announce: outbox.Wake,
+		TrustedProxies: cfg.TrustedProxies, Log: s.Log,
 	}
 	handler, err := operator.Handler(deps)
 	if err != nil {

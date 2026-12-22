@@ -64,7 +64,12 @@ func (s *server) CreateSession(ctx context.Context, req operatorapi.CreateSessio
 				return nil, err
 			}
 		}
-		if err := s.Store.RecordAudit(ctx, audit.Entry{Actor: login, Action: audit.SignInRefused, RemoteIP: c.remoteIP}); err != nil {
+		actor := login
+		if !known {
+			// People type their password into the wrong field, so a login that nobody has is not written down.
+			actor = "(unknown)"
+		}
+		if err := s.Store.RecordAudit(ctx, audit.Entry{Actor: actor, Action: audit.SignInRefused, RemoteIP: c.remoteIP}); err != nil {
 			return nil, err
 		}
 		// The same answer for a wrong login, a wrong password and a locked account.

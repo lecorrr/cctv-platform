@@ -123,6 +123,7 @@ func (i *installation) call(token, method, path string, body any) (int, map[stri
 	defer resp.Body.Close()
 	answer, err := io.ReadAll(resp.Body)
 	require.NoError(i.t, err)
+	assert.Equal(i.t, "no-store", resp.Header.Get("Cache-Control"), "%s %s", method, path)
 
 	contractReq := httptest.NewRequestWithContext(i.t.Context(), method, path, nil)
 	route, params, err := i.router.FindRoute(contractReq)
@@ -293,6 +294,13 @@ func TestSignIn(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, status)
 	status, _ = i.call(token, "GET", "/v1/sessions/current", nil)
 	assert.Equal(t, http.StatusUnauthorized, status, "the token is dead after signing out")
+
+	_, log := i.call(i.signIn("auditor"), "GET", "/v1/audit-records?action=session.sign_in_refused", nil)
+	refused := map[any]int{}
+	for _, record := range log["items"].([]any) {
+		refused[record.(object)["actor"]]++
+	}
+	assert.Equal(t, map[any]int{"(unknown)": 1, "analyst": 6}, refused, "what was typed as a login may be a password")
 }
 
 func TestSearches(t *testing.T) {
@@ -348,6 +356,21 @@ func TestSearches(t *testing.T) {
 	last := items(log)[len(items(log))-1]
 	assert.Equal(t, "case 17-2026, stolen car", last["reason"])
 	assert.EqualValues(t, 1, last["details"].(object)["cameras"])
+}
+
+func TestNothingIsSearchedWithoutAnAuditRecord(t *testing.T) {
+	i := install(t)
+	analyst := i.signIn("analyst")
+	car := i.seen(i.north, time.Hour, "AA1234BB", vector(1))
+	require.NoError(t, i.db.Exec(`REVOKE INSERT ON audit_records FROM cctv_api`))
+	for path, body := range map[string]object{
+		"/v1/searches/detections":       lastDay(nil),
+		"/v1/searches/similar-vehicles": lastDay(object{"detection_id": car.ID}),
+	} {
+		status, answer := i.call(analyst, "POST", path, body)
+		assert.Equal(t, http.StatusInternalServerError, status, path)
+		assert.NotContains(t, answer, "items", path)
+	}
 }
 
 func TestRequestsOutsideTheContract(t *testing.T) {

@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,7 +50,9 @@ type Dependencies struct {
 	Stream  jetstream.JetStream
 	// Called after a change was committed with a message in the outbox.
 	Announce func()
-	Log      *slog.Logger
+	// Addresses whose X-Forwarded-For header is believed.
+	TrustedProxies []netip.Prefix
+	Log            *slog.Logger
 }
 
 type server struct {
@@ -121,17 +124,16 @@ func Handler(deps Dependencies) (http.Handler, error) {
 func (s *server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-		c := caller{remoteIP: host}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		c := caller{remoteIP: clientIP(r, s.TrustedProxies)}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/sessions" {
 			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !ok {
 				s.writeError(w, r, errNoSession)
 				return
 			}
+			var err error
 			c.token = token
 			if c.user, err = s.Store.SessionUser(r.Context(), token); errors.Is(err, postgres.ErrNotFound) {
 				s.writeError(w, r, errNoSession)
@@ -143,6 +145,28 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 	})
+}
+
+// clientIP returns the address that connected, or behind trusted proxies the one that the first of them saw. Whatever
+// the client wrote into the header itself stands further left and is not believed.
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	ip := peer.Addr().Unmap()
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for _, hop := range slices.Backward(hops) {
+		if !slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(ip) }) {
+			break
+		}
+		before, err := netip.ParseAddr(strings.TrimSpace(hop))
+		if err != nil {
+			break
+		}
+		ip = before.Unmap()
+	}
+	return ip.String()
 }
 
 func (s *server) authorize(next operatorapi.StrictHandlerFunc, operation string) operatorapi.StrictHandlerFunc {
@@ -157,13 +181,15 @@ func (s *server) authorize(next operatorapi.StrictHandlerFunc, operation string)
 	}
 }
 
-// allow refuses an operation without a rule, so that a new one is closed until somebody opens it.
+// allowed is false for an operation without a rule, so that a new one is closed until somebody opens it.
+func allowed(role access.Role, operation string) bool {
+	permission, ruled := permissions[operation]
+	return openOperations[operation] || ruled && role.Can(permission)
+}
+
 func (s *server) allow(ctx context.Context, operation string) error {
-	if openOperations[operation] {
-		return nil
-	}
 	c := callerFrom(ctx)
-	if permission, ok := permissions[operation]; ok && c.user.Role.Can(permission) {
+	if allowed(c.user.Role, operation) {
 		return nil
 	}
 	if err := s.Store.RecordAudit(ctx, audit.Entry{Actor: c.user.Login, Action: audit.AccessDenied, Object: operation, RemoteIP: c.remoteIP}); err != nil {
