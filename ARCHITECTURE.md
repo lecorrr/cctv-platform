@@ -69,15 +69,17 @@ An alert's video:
 | `search` | search terms, cursors, time windows | `detection` |
 | `video` | which time belongs to an alert, which piece to keep, whether an MP4 is whole | |
 | `sealed` | encryption of what the database must not know | |
+| `licence` | what a licence grants, its signature, what holds after its end | |
 | `bus` | streams, publishing, the worker that reads in batches, dead letters | rules above |
 | `postgres`, `clickhouse`, `qdrant` | one database each, with its schema | rules above, no other adapter |
 | `mediamtx`, `onvif`, `videofiles` | the recording server, the cameras' own interface, the videos on the disk | rules above, no other adapter |
 | `ingest`, `alerter`, `recorder`, `relay`, `operator` | the work of the services | rules, `bus`, adapters, `service` |
+| `licensing` | how this installation stands, read once a minute | `licence`, `postgres` |
 | `service` | configuration, logs, metrics, health, a clean stop | |
 | `sim` | made-up traffic and cameras for the demo and the tests | rules above |
 | `cmd/*` | wiring | everything |
 
-The first nine are the rules of the domain. They do no I/O, so their tests need neither a
+The first ten are the rules of the domain. They do no I/O, so their tests need neither a
 database nor a network. The linter (`depguard` in `.golangci.yml`) refuses an import that breaks
 this table.
 
@@ -123,6 +125,7 @@ Who is expected to try something, what for, and what stands in the way.
 | Somebody exchanges the video of an alert | Its SHA-256 is in the audit log. `cctvctl videos verify` finds a file that was changed or removed, and changing the hash as well breaks the chain ([ADR 10](docs/adr/0010-video-of-an-alert.md)). |
 | Somebody reads the cameras' passwords in the database or in a backup of it | They are sealed with a key that is only in `.env`. The API may not even read the sealed text. |
 | A manipulated camera, or a stranger who answers a search for cameras | The administrator names the camera and the host. The server connects to no other host, follows no redirects and never sends the password itself over ONVIF. |
+| A customer adds cameras that were not paid for, or sets the clock back | The licence is signed, bound to the installation and checked at every reading. The audit log knows the latest time that there has been ([ADR 11](docs/adr/0011-licences.md)). Whoever builds the platform from its sources can remove the check. |
 | A stolen camera server reports made-up detections | Its key works for its own cameras only, and can be revoked. What it reported before is marked with its id. |
 | Guessing passwords | Argon2id, at least 15 characters, a lock after five failures, the same answer for every refusal. The number of sign-ins per address has to be limited by the reverse proxy. |
 | A service is taken over | Its database role and its NATS user can do only what the service does. ingest cannot read alerts, the alerter cannot read detections of the past, the API cannot create users. |
@@ -147,6 +150,8 @@ network of their own. Whoever controls the server controls the platform.
   `cmd/cctvctl` has to allow the address. A maker's SDK would be a program that offers RTSP.
 - **Another recording server:** a package with the methods of `mediamtx.Control` and
   `mediamtx.Recordings`. Nothing else knows how MediaMTX is spoken to.
+- **A feature that is sold on its own:** a name in `licence.Features`, and the place that asks for it: for an
+  operation of the API a line in `operator.licensed`. Licences that were issued before do not include it.
 - **A new database for something:** a package beside the others. If the rules have to import it,
   something is in the wrong place.
 - **A change to the PostgreSQL or ClickHouse schema:** a new file in `migrations`. The previous

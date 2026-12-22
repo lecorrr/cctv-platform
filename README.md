@@ -13,8 +13,8 @@ batch, the event stream restarts, a camera drops out in the middle of an alert, 
 everything twice, somebody edits the audit log or a video. The tests do all of that and then
 count.
 
-Version 0.2 has reports, alerts, search, video, access and audit. Licensing, exchange between
-sites and the offline installation are on the roadmap.
+Version 0.3 has reports, alerts, search, video, access, audit and licensing. Exchange between sites
+and the offline installation are on the roadmap.
 
 **All data here is made up.** A simulator invents the vehicles, the plates and the reader's
 mistakes, and draws the pictures of the cameras. The platform recognises vehicles and has no faces
@@ -101,8 +101,9 @@ The traffic stops
 | ClickHouse | detections for 92 days |
 | Qdrant | what the vehicles looked like, as vectors |
 | MediaMTX | the video of the cameras, recorded for a day |
-| `cctvctl` | the administrator's command: setup, status, users, devices, cameras, checks of the audit log and the videos, dead letters |
+| `cctvctl` | the administrator's command: setup, status, users, devices, cameras, the licence, checks of the audit log and the videos, dead letters |
 | `opcli`, `camsim` | a terminal client for operators, and the simulator of traffic and cameras |
+| `licensor` | the vendor's program, which signs licences and never goes to a site |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the data flow, what happens when a part fails, and the
 threat model. The decisions are written down one by one:
@@ -117,6 +118,7 @@ threat model. The decisions are written down one by one:
 8. [Vehicles only, no faces](docs/adr/0008-no-face-recognition.md)
 9. [A recording server that we steer and do not trust](docs/adr/0009-recording-server.md)
 10. [The video of an alert is evidence](docs/adr/0010-video-of-an-alert.md)
+11. [A licence is a signed file, and its end blinds nobody](docs/adr/0011-licences.md)
 
 ## How well it finds things
 
@@ -158,7 +160,8 @@ docker compose run --rm ctl user add -login petro -role analyst -groups North
 - **Metrics** for Prometheus are on port 9090 of every service, inside the Compose network. Worth
   an alarm: `consumer_lost_messages_total`, `consumer_messages_total{result="dead_letter"}`,
   a growing `consumer_pending_messages`, `alert_delay_seconds`, `cameras_recorded` below
-  `cameras_with_video`, `alert_videos_total{state="missing"}` and `video_folder_free_bytes`.
+  `cameras_with_video`, `alert_videos_total{state="missing"}`, `video_folder_free_bytes` and
+  `licence_days_left`.
 - **State:** `make status` compares the stream with the two search databases and shows what waits.
 - **Dead letters** are messages that cannot be processed. `ctl dead-letters list` shows them with
   the reason, `ctl dead-letters replay` sends them through again after the fix.
@@ -196,6 +199,27 @@ docker compose run --rm ctl camera list
 The list says since when a camera is recorded, or why it is not. `RECORDINGS_MAX_AGE` in `.env` is
 how long recordings are kept. A camera with 4 Mbit/s fills 43 GB a day, one of the demo's 0.9 GB.
 
+### Licences
+
+A new installation has a trial of 30 days with up to 16 cameras. After that it needs a licence, which is
+a signed file: the site asks, the vendor signs, the site installs, and none of it needs a network.
+`make licence` plays both sides on one machine. At a customer's it is three steps on two machines:
+
+```bash
+docker compose run --rm -T ctl licence request > request.json
+```
+
+```bash
+licensor issue -customer 'Bridge' -cameras 50 -until 2027-12-31 -features video < request.json > licence.txt
+```
+
+```bash
+docker compose run --rm -T ctl licence install < licence.txt
+```
+
+`ctl licence show` and `make status` say how it stands. When a licence ends, there are 30 days of
+grace, and then the searches stop. Alerts, their videos, recording and the audit log go on.
+
 ## Checks
 
 `make check` runs what needs no database: golangci-lint, the contract linters and the unit tests
@@ -221,9 +245,9 @@ api/              the contracts: OpenAPI for the two HTTP APIs, protobuf for the
 cmd/              one folder per program
 deploy/           configuration of NATS, MediaMTX and the databases; the scripts for secrets, demo, smoke test and drill
 docs/adr/         the decisions
-internal/         access, alert, audit, detection, plate, sealed, search, video, watchlist: the rules, no I/O
+internal/         access, alert, audit, detection, licence, plate, sealed, search, video, watchlist: the rules, no I/O
                   bus, clickhouse, mediamtx, onvif, postgres, qdrant, videofiles: one adapter per system
-                  ingest, alerter, recorder, relay, operator, service: the services
+                  ingest, alerter, recorder, relay, operator, licensing, service: the services
                   sim: the made-up traffic and cameras
 test/             end-to-end tests, benchmark, databases and a recording server for the tests
 ```
@@ -245,7 +269,6 @@ test/             end-to-end tests, benchmark, databases and a recording server 
 
 ## Roadmap
 
-- 0.3: licensing without internet: signed licence files, features and limits per site
 - 0.4: exchange between independent sites and a centre over NATS leaf nodes, with a link that may
   be down for days; mutual TLS
 - 0.5: installation without internet: k3s, Helm, Argo CD, one bundle with every image, monitoring

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0, 2026-12-23
+
+Licences that work without internet.
+
+- A licence is a signed file for one installation, with a number of cameras, features and a last day.
+  `cctvctl licence` asks for one, installs it and shows how the installation stands; `licensor` is the
+  vendor's side. `make licence` plays both.
+- An installation without a licence has a trial of 30 days with up to 16 cameras. One from 0.2 starts it with
+  this update.
+- After the end of a licence there are 30 days of grace, and then the searches stop. Alerts, their videos,
+  recording and the audit log never do.
+- Contract of the operator API 1.2: `GET /v1/licence`.
+- `cctvctl device restore` brings a revoked device back. `device new-key` did that too and now only changes
+  the key.
+
 ## 0.2.0, 2026-12-23
 
 Cameras and video.
