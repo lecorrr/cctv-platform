@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -18,6 +19,8 @@ import (
 	middleware "github.com/oapi-codegen/nethttp-middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/lecorrr/cctv-platform/internal/access"
 	"github.com/lecorrr/cctv-platform/internal/audit"
@@ -213,13 +216,22 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, detail = http.StatusBadRequest, err.Error()
 	case r.Context().Err() != nil:
 		return // the client has left
-	case errors.Is(err, context.DeadlineExceeded):
-		status, detail = http.StatusServiceUnavailable, "a database did not answer in time"
+	case isOutage(err):
+		status, detail = http.StatusServiceUnavailable, "a database is not available, try again later"
 	}
 	if status >= http.StatusInternalServerError {
 		s.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 	}
 	service.NewProblem(status, detail).Write(w)
+}
+
+// isOutage tells a database that is away from a mistake in this program.
+func isOutage(err error) bool {
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders) ||
+		grpcstatus.Code(err) == codes.Unavailable
 }
 
 // recorder remembers what the metrics need. Its Unwrap lets the event stream flush through it.

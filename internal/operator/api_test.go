@@ -87,11 +87,8 @@ func install(t *testing.T) *installation {
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); _ = outbox.Run(ctx) }()
 	i.deps = operator.Dependencies{Store: store, Events: i.events, Vectors: i.vectors, NATS: nc, Stream: js, Announce: outbox.Wake, Log: testenv.Logger(t)}
-	handler, err := operator.Handler(i.deps)
-	require.NoError(t, err)
-	server := httptest.NewServer(handler)
-	t.Cleanup(func() { server.CloseClientConnections(); server.Close(); cancel(); <-stopped })
-	i.url = server.URL
+	t.Cleanup(func() { cancel(); <-stopped })
+	i.serve()
 
 	spec, err := operatorapi.GetSpec()
 	require.NoError(t, err)
@@ -99,6 +96,16 @@ func install(t *testing.T) *installation {
 	i.router, err = gorillamux.NewRouter(spec)
 	require.NoError(t, err)
 	return i
+}
+
+// serve starts the API with the current dependencies.
+func (i *installation) serve() {
+	i.t.Helper()
+	handler, err := operator.Handler(i.deps)
+	require.NoError(i.t, err)
+	server := httptest.NewServer(handler)
+	i.t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
+	i.url = server.URL
 }
 
 // call also checks that the answer keeps the contract.
@@ -371,6 +378,29 @@ func TestNothingIsSearchedWithoutAnAuditRecord(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, status, path)
 		assert.NotContains(t, answer, "items", path)
 	}
+}
+
+func TestSearchDatabasesAreAway(t *testing.T) {
+	i := install(t)
+	supervisor := i.signIn("supervisor")
+	i.raiseAlert(supervisor, "AA1234BB", i.north)
+	var err error
+	i.deps.Events, err = clickhouse.Open(clickhouse.Config{Addr: "127.0.0.1:1", Database: "none"})
+	require.NoError(t, err)
+	i.deps.Vectors, err = qdrant.Open(qdrant.Config{Host: "127.0.0.1", Port: 1, Collection: "none"})
+	require.NoError(t, err)
+	i.serve()
+
+	for path, body := range map[string]object{
+		"/v1/searches/detections":       lastDay(nil),
+		"/v1/searches/similar-vehicles": lastDay(object{"detection_id": uuid.NewString()}),
+	} {
+		status, answer := i.call(supervisor, "POST", path, body)
+		assert.Equal(t, http.StatusServiceUnavailable, status, "%s: %v", path, answer)
+	}
+	status, answer := i.call(supervisor, "GET", "/v1/alerts", nil)
+	assert.Equal(t, http.StatusOK, status)
+	assert.Len(t, items(answer), 1, "alerts do not need the search databases")
 }
 
 func TestRequestsOutsideTheContract(t *testing.T) {
