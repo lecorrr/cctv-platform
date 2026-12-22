@@ -1,0 +1,164 @@
+// Package service runs a process: configuration, logs, metrics, health checks and a clean stop.
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/caarlos0/env/v11"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"golang.org/x/sync/errgroup"
+)
+
+// Version is set by the build.
+var Version = "dev"
+
+const stopTimeout = 20 * time.Second
+
+type settings struct {
+	LogLevel    slog.Level `env:"LOG_LEVEL" envDefault:"INFO"`
+	MonitorAddr string     `env:"MONITOR_ADDR" envDefault:":9090"`
+}
+
+// Service is what a process gets from Main.
+type Service struct {
+	Log *slog.Logger
+
+	group *errgroup.Group
+	ctx   context.Context
+
+	mu     sync.Mutex
+	checks map[string]func(context.Context) error
+}
+
+// Main reads the configuration from the environment and starts the process. setup wires it and returns; the
+// parts it passed to Go keep running until a signal arrives or one of them fails.
+func Main[C any](name string, setup func(*Service, C) error) {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", name, "version", Version)
+	if err := run(name, setup, log); err != nil {
+		log.Error("stopped", "error", err)
+		os.Exit(1)
+	}
+	log.Info("stopped")
+}
+
+func run[C any](name string, setup func(*Service, C) error, log *slog.Logger) error {
+	base, err := env.ParseAs[settings]()
+	if err != nil {
+		return fmt.Errorf("configuration: %w", err)
+	}
+	cfg, err := env.ParseAs[C]()
+	if err != nil {
+		return fmt.Errorf("configuration: %w", err)
+	}
+	log = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: base.LogLevel})).With("service", name, "version", Version)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	group, ctx := errgroup.WithContext(ctx)
+	s := &Service{Log: log, group: group, ctx: ctx, checks: map[string]func(context.Context) error{}}
+	s.ServeHTTP("monitor", base.MonitorAddr, s.monitor())
+	if err := setup(s, cfg); err != nil {
+		return err
+	}
+	log.Info("started")
+	<-ctx.Done()
+	// A second signal ends the process at once.
+	stop()
+
+	done := make(chan error, 1)
+	go func() { done <- group.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(stopTimeout):
+		return errors.New("some parts did not stop in time")
+	}
+}
+
+// Context ends when the process has to stop.
+func (s *Service) Context() context.Context { return s.ctx }
+
+// Go runs a part of the service. When it returns an error, the whole process stops with it.
+func (s *Service) Go(part string, run func(context.Context) error) {
+	s.group.Go(func() error {
+		if err := run(s.ctx); err != nil {
+			return fmt.Errorf("%s: %w", part, err)
+		}
+		return nil
+	})
+}
+
+// Needs adds a check to /readyz.
+func (s *Service) Needs(name string, check func(context.Context) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checks[name] = check
+}
+
+func (s *Service) ServeHTTP(part, addr string, handler http.Handler) {
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    32 << 10,
+		ErrorLog:          slog.NewLogLogger(s.Log.Handler(), slog.LevelWarn),
+		// Requests end with the process, also the event streams that would stay open for hours.
+		BaseContext: func(net.Listener) context.Context { return s.ctx },
+	}
+	s.Go(part, func(ctx context.Context) error {
+		stopped := make(chan error, 1)
+		go func() {
+			<-ctx.Done()
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout/2)
+			defer cancel()
+			stopped <- server.Shutdown(ctx)
+		}()
+		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return <-stopped
+	})
+}
+
+func (s *Service) monitor() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.Handler())
+	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		result, ready := s.ready(ctx)
+		w.Header().Set("Content-Type", "application/json")
+		if !ready {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		_ = json.NewEncoder(w).Encode(result)
+	})
+	return mux
+}
+
+func (s *Service) ready(ctx context.Context) (map[string]string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result, ready := map[string]string{"version": Version}, true
+	for name, check := range s.checks {
+		result[name] = "ok"
+		if err := check(ctx); err != nil {
+			result[name], ready = err.Error(), false
+		}
+	}
+	return result, ready
+}
