@@ -1,0 +1,107 @@
+// Package search describes searches over recorded detections, apart from the databases that answer them.
+package search
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"iter"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// MaxRange is how long detections are kept.
+const MaxRange = 92 * 24 * time.Hour
+
+var ErrInvalid = errors.New("invalid search")
+
+type PlateMatch string
+
+const (
+	Exact   PlateMatch = "exact"
+	Pattern PlateMatch = "pattern"
+	Similar PlateMatch = "similar"
+)
+
+type PlateQuery struct {
+	Text  string
+	Match PlateMatch
+	// For Similar: how many characters may differ.
+	MaxDistance int
+}
+
+type Query struct {
+	From, To time.Time
+	Cameras  []uuid.UUID
+	// Nil to search without a plate.
+	Plate          *PlateQuery
+	VehicleClasses []string
+	Colours        []string
+	Limit          int
+	// Nil for the first page.
+	Before *Position
+}
+
+// Position is a place in the results, which are sorted from the newest to the oldest.
+type Position struct {
+	SeenAt time.Time `json:"t"`
+	ID     uuid.UUID `json:"i"`
+}
+
+func (p Position) Cursor() string {
+	data, err := json.Marshal(p)
+	if err != nil {
+		panic(err) // a time and a UUID always encode
+	}
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+func ParseCursor(cursor string) (Position, error) {
+	data, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return Position{}, fmt.Errorf("%w: the cursor is damaged", ErrInvalid)
+	}
+	var p Position
+	if err := json.Unmarshal(data, &p); err != nil || p.SeenAt.IsZero() || p.ID == uuid.Nil {
+		return Position{}, fmt.Errorf("%w: the cursor is damaged", ErrInvalid)
+	}
+	return p, nil
+}
+
+func CheckRange(from, to time.Time) error {
+	if !from.Before(to) {
+		return fmt.Errorf("%w: from must be before to", ErrInvalid)
+	}
+	if to.Sub(from) > MaxRange {
+		return fmt.Errorf("%w: the range is longer than %d days", ErrInvalid, int(MaxRange.Hours()/24))
+	}
+	return nil
+}
+
+// Window is a half-open piece of time.
+type Window struct{ From, To time.Time }
+
+const (
+	firstWindow  = 24 * time.Hour
+	windowGrowth = 3
+)
+
+// Windows cuts a range into pieces from the newest to the oldest, each longer than the one before.
+// Results are wanted newest first and the table is sorted by camera, so reading a day at a time finds
+// a full page early when matches are common and wastes little when they are rare.
+func Windows(from, to time.Time) iter.Seq[Window] {
+	return func(yield func(Window) bool) {
+		for length := firstWindow; from.Before(to); length *= windowGrowth {
+			start := to.Add(-length)
+			if start.Before(from) {
+				start = from
+			}
+			if !yield(Window{From: start, To: to}) {
+				return
+			}
+			to = start
+		}
+	}
+}
