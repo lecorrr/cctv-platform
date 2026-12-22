@@ -21,6 +21,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the image has no time zones
 
 	"github.com/caarlos0/env/v11"
 	"github.com/nats-io/nats.go"

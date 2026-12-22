@@ -69,6 +69,8 @@ jobs:
       - run: make demo
       - name: Alerts arrive, searches answer and the audit log is intact
         run: make smoke
+      - name: Every database goes away once, then the power
+        run: make drill
       - name: Logs
         if: failure()
         run: docker compose --profile demo logs --tail 200

@@ -14,5 +14,7 @@ The event side of the platform.
 - An audit log that shows when it was changed, shortened or bypassed.
 - Dead letters with replay, detection of messages lost unread, rebuilding a search database from
   the stream.
-- Docker Compose stack, traffic simulator, terminal client, end-to-end test with crashes,
-  benchmark, eight architecture decision records.
+- Docker Compose stack, traffic simulator, terminal client, benchmark, eight architecture decision
+  records.
+- An end-to-end test that kills services and restarts NATS, and a drill that takes the databases of
+  a running stack away one by one. Both count every detection afterwards.

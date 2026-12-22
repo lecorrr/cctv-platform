@@ -194,7 +194,9 @@ services:
     <<: *program
     profiles: [tools]
     entrypoint: ["cctvctl"]
-    environment: *admin
+    environment:
+      <<: *admin
+      TZ: ${TZ:-Europe/Kyiv}
 
   # docker compose run --rm opcli COMMAND
   opcli:

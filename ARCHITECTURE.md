@@ -70,6 +70,8 @@ this table.
 | `alerter` or `indexer` | the work waits in the stream, for up to 72 hours | everything else |
 | the whole server | after the start every service waits for what it needs and continues where it stopped | |
 
+`make drill` goes through the first four rows and the last one on a running stack.
+
 Every service reports `/readyz` with the reason when something that it cannot do without is
 missing, and `/livez` as long as it runs. The API does not count the search databases among those,
 because alerts matter more than searches.

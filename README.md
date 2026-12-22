@@ -52,8 +52,26 @@ LOGIN=iryna make audit
 ```
 
 olena is a supervisor and may do everything but read the audit log. andrii is an operator who
-sees the Bridge cameras only and may not search. iryna is the auditor. `make help` lists the
-rest, `make down` stops the stack and `make destroy` also deletes its data.
+sees the Bridge cameras only and may not search. iryna is the auditor.
+
+```bash
+make drill
+```
+
+This one takes ClickHouse, Qdrant, PostgreSQL and NATS away one after the other, checks what
+still works each time, and then kills everything at once. At the end it counts:
+
+```
+The traffic stops
+  ok  every detection arrived in ClickHouse and in Qdrant, and none became a dead letter
+10335 detections in the stream since 2026-12-22 16:05:52
+10335 in ClickHouse, 0 wait
+10335 vectors in Qdrant, 0 wait
+0 wait for the watchlist
+0 dead letters
+```
+
+`make help` lists the rest, `make down` stops the stack and `make destroy` also deletes its data.
 
 ## What runs
 
@@ -67,7 +85,7 @@ rest, `make down` stops the stack and `make destroy` also deletes its data.
 | PostgreSQL | users, cameras, watchlist, alerts, audit log; one role per service |
 | ClickHouse | detections for 92 days |
 | Qdrant | what the vehicles looked like, as vectors |
-| `cctvctl` | the administrator's command: setup, users, devices, audit check, dead letters, reindex |
+| `cctvctl` | the administrator's command: setup, status, users, devices, audit check, dead letters |
 | `opcli`, `camsim` | a terminal client for operators, and the traffic simulator |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the data flow, what happens when a part fails, and the
@@ -116,6 +134,7 @@ docker compose run --rm ctl user add -login petro -role analyst -groups North
 - **Metrics** for Prometheus are on port 9090 of every service, inside the Compose network. Worth
   an alarm: `consumer_lost_messages_total`, `consumer_messages_total{result="dead_letter"}`,
   a growing `consumer_pending_messages`, and `alert_delay_seconds`.
+- **State:** `make status` compares the stream with the two search databases and shows what waits.
 - **Dead letters** are messages that cannot be processed. `ctl dead-letters list` shows them with
   the reason, `ctl dead-letters replay` sends them through again after the fix.
 - **A lost search database** is filled again from the stream: `ctl setup`, then
@@ -126,8 +145,9 @@ docker compose run --rm ctl user add -login petro -role analyst -groups North
 
 `make check` runs what needs no database: golangci-lint, the contract linters and the unit tests
 with the race detector. `make test-integration` starts PostgreSQL, ClickHouse and Qdrant in
-containers and runs everything, and `make smoke` checks a running demo from the outside. CI runs
-all three, compares the generated code with the contracts and looks for known vulnerabilities.
+containers and runs everything. `make smoke` and `make drill` check a running demo from the
+outside. CI runs all of them, compares the generated code with the contracts and looks for known
+vulnerabilities.
 
 The end-to-end test reports 4000 detections to the built programs, repeats some reports, kills
 the indexer and the alerter with SIGKILL and restarts NATS. Then it accounts for every detection,
@@ -140,7 +160,7 @@ Working on the code needs Go 1.27 and Node.js, which runs the contract tools.
 ```
 api/              the contracts: OpenAPI for the two HTTP APIs, protobuf for the events
 cmd/              one folder per program
-deploy/           NATS and database configuration, secrets and demo scripts
+deploy/           NATS and database configuration; the scripts for secrets, demo, smoke test and drill
 docs/adr/         the decisions
 internal/         access, alert, audit, detection, plate, search, watchlist: the rules, no I/O
                   bus, clickhouse, postgres, qdrant: one adapter per system
