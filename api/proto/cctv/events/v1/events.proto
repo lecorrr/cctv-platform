@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package cctv.events.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/lecorrr/cctv-platform/internal/gen/eventsv1;eventsv1";
+
+// One vehicle seen by one camera at one moment.
+// Subject: detections.v1.vehicle.<camera_id>. Nats-Msg-Id: id.
+message VehicleDetection {
+  // UUIDv7 made by the device, so a repeated report is recognised everywhere.
+  string id = 1;
+  string camera_id = 2;
+  string device_id = 3;
+  google.protobuf.Timestamp seen_at = 4;
+  google.protobuf.Timestamp received_at = 5;
+  // Absent when no plate was read.
+  PlateRead plate = 6;
+  VehicleClass vehicle_class = 7;
+  Colour colour = 8;
+  string snapshot_key = 9;
+  // Absent when the device sends no appearance vector.
+  Appearance appearance = 10;
+}
+
+message PlateRead {
+  // Normalised: upper case Latin letters and digits, no separators.
+  string text = 1;
+  // 0 to 1, from the device's reader.
+  float confidence = 2;
+}
+
+message Appearance {
+  // The model that made the vector. Vectors of different models are not comparable.
+  string model = 1;
+  repeated float vector = 2;
+}
+
+enum VehicleClass {
+  VEHICLE_CLASS_UNSPECIFIED = 0;
+  VEHICLE_CLASS_CAR = 1;
+  VEHICLE_CLASS_SUV = 2;
+  VEHICLE_CLASS_VAN = 3;
+  VEHICLE_CLASS_TRUCK = 4;
+  VEHICLE_CLASS_BUS = 5;
+  VEHICLE_CLASS_MOTORCYCLE = 6;
+}
+
+enum Colour {
+  COLOUR_UNSPECIFIED = 0;
+  COLOUR_WHITE = 1;
+  COLOUR_BLACK = 2;
+  COLOUR_GREY = 3;
+  COLOUR_SILVER = 4;
+  COLOUR_RED = 5;
+  COLOUR_BLUE = 6;
+  COLOUR_GREEN = 7;
+  COLOUR_YELLOW = 8;
+  COLOUR_BROWN = 9;
+}
+
+// The state of an alert after a change. Subject: alerts.v1.<camera_id>. Nats-Msg-Id: <alert_id>:<version>.
+message AlertChanged {
+  string alert_id = 1;
+  // Grows by one with every change, so a consumer can drop what is older than it has.
+  int32 version = 2;
+  string watch_entry_id = 3;
+  string camera_id = 4;
+  string plate_watched = 5;
+  string plate_read = 6;
+  PlateMatch match = 7;
+  Priority priority = 8;
+  AlertStatus status = 9;
+  int32 sightings = 10;
+  google.protobuf.Timestamp first_seen_at = 11;
+  google.protobuf.Timestamp last_seen_at = 12;
+}
+
+enum PlateMatch {
+  PLATE_MATCH_UNSPECIFIED = 0;
+  PLATE_MATCH_EXACT = 1;
+  // Equal once characters that readers confuse (0 and O, 8 and B) are treated as one.
+  PLATE_MATCH_LOOKALIKE = 2;
+}
+
+enum Priority {
+  PRIORITY_UNSPECIFIED = 0;
+  PRIORITY_NORMAL = 1;
+  PRIORITY_HIGH = 2;
+}
+
+enum AlertStatus {
+  ALERT_STATUS_UNSPECIFIED = 0;
+  ALERT_STATUS_NEW = 1;
+  ALERT_STATUS_ACKNOWLEDGED = 2;
+  ALERT_STATUS_CLOSED = 3;
+}

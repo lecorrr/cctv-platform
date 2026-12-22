@@ -1,0 +1,750 @@
+openapi: 3.0.3
+info:
+  title: Operator API
+  version: 1.0.0
+  description: >
+    Alerts, the plate watchlist and searches for operators and analysts, and the audit log for auditors.
+    Users see only the cameras of the groups they are assigned to. Errors are RFC 9457 problem documents.
+servers:
+  - url: /
+security:
+  - session: []
+tags:
+  - name: sessions
+  - name: cameras
+  - name: watchlist
+  - name: alerts
+  - name: searches
+  - name: audit
+paths:
+  /v1/sessions:
+    post:
+      tags: [sessions]
+      operationId: createSession
+      summary: Sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Credentials"
+      responses:
+        "201":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/sessions/current:
+    get:
+      tags: [sessions]
+      operationId: getCurrentUser
+      summary: The signed-in user, with their permissions and camera groups
+      responses:
+        "200":
+          description: The user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags: [sessions]
+      operationId: deleteCurrentSession
+      summary: Sign out
+      responses:
+        "204":
+          description: The session has ended
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/cameras:
+    get:
+      tags: [cameras]
+      operationId: listCameras
+      summary: The cameras the user may see
+      responses:
+        "200":
+          description: Sorted by group and name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Camera"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/watch-entries:
+    get:
+      tags: [watchlist]
+      operationId: listWatchEntries
+      summary: Watched plates, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: active
+          in: query
+          description: true for entries in force now, false for removed and expired ones
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WatchEntry"
+                  next_cursor:
+                    type: string
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags: [watchlist]
+      operationId: createWatchEntry
+      summary: Watch for a plate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewWatchEntry"
+      responses:
+        "201":
+          description: In force within seconds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WatchEntry"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/watch-entries/{id}:
+    delete:
+      tags: [watchlist]
+      operationId: removeWatchEntry
+      summary: Stop watching for a plate
+      description: The entry stays in the history with the time and the user who removed it.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204":
+          description: No longer in force
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/alerts:
+    get:
+      tags: [alerts]
+      operationId: listAlerts
+      summary: Alerts from the user's cameras, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/AlertStatus"
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Alert"
+                  next_cursor:
+                    type: string
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/alerts/stream:
+    get:
+      tags: [alerts]
+      operationId: streamAlerts
+      summary: Alerts as they change, as server-sent events
+      description: >
+        Each event is named "alert", carries an Alert as JSON and has an id. A client that reconnects
+        with Last-Event-ID gets what it missed.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The stream stays open until the client leaves or the session ends
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/alerts/{id}:
+    get:
+      tags: [alerts]
+      operationId: getAlert
+      summary: One alert
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The alert
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/alerts/{id}/acknowledge:
+    post:
+      tags: [alerts]
+      operationId: acknowledgeAlert
+      summary: Take a new alert
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The alert is now the user's
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/alerts/{id}/close:
+    post:
+      tags: [alerts]
+      operationId: closeAlert
+      summary: Close an alert with its outcome
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertClosure"
+      responses:
+        "200":
+          description: Closed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/searches/detections:
+    post:
+      tags: [searches]
+      operationId: searchDetections
+      summary: Search recorded detections, newest first
+      description: The search and its reason are written to the audit log before it runs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DetectionSearch"
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Detection"
+                  next_cursor:
+                    type: string
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/searches/similar-vehicles:
+    post:
+      tags: [searches]
+      operationId: searchSimilarVehicles
+      summary: Find vehicles that look like the one in a detection, most alike first
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SimilarVehicleSearch"
+      responses:
+        "200":
+          description: The closest matches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [score, detection]
+                      properties:
+                        score:
+                          type: number
+                          format: float
+                          description: Cosine similarity, 1 for the same picture
+                        detection:
+                          $ref: "#/components/schemas/Detection"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/audit-records:
+    get:
+      tags: [audit]
+      operationId: listAuditRecords
+      summary: Who did what, newest first
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: actor
+          in: query
+          description: A login
+          schema:
+            type: string
+            maxLength: 100
+        - name: action
+          in: query
+          schema:
+            type: string
+            maxLength: 60
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditRecord"
+                  next_cursor:
+                    type: string
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/audit-records/verification:
+    get:
+      tags: [audit]
+      operationId: verifyAuditLog
+      summary: Check that no audit record was changed or removed
+      responses:
+        "200":
+          description: The result of the check
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditVerification"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      description: next_cursor of the previous page
+      schema:
+        type: string
+        maxLength: 200
+  responses:
+    Problem:
+      description: The request was refused or failed
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+    Credentials:
+      type: object
+      required: [login, password]
+      additionalProperties: false
+      properties:
+        login:
+          type: string
+          minLength: 1
+          maxLength: 100
+        password:
+          type: string
+          minLength: 1
+          maxLength: 200
+    Session:
+      type: object
+      required: [token, expires_at, user]
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/User"
+    User:
+      type: object
+      required: [login, role, permissions, camera_groups]
+      properties:
+        login:
+          type: string
+        role:
+          type: string
+          enum: [operator, analyst, supervisor, auditor]
+        permissions:
+          type: array
+          items:
+            type: string
+        camera_groups:
+          type: array
+          items:
+            type: string
+    CameraRef:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    Camera:
+      type: object
+      required: [id, name, group]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        group:
+          type: string
+    Priority:
+      type: string
+      enum: [normal, high]
+    NewWatchEntry:
+      type: object
+      required: [plate, reason, priority]
+      additionalProperties: false
+      properties:
+        plate:
+          type: string
+          minLength: 2
+          maxLength: 20
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        priority:
+          $ref: "#/components/schemas/Priority"
+        expires_at:
+          type: string
+          format: date-time
+    WatchEntry:
+      type: object
+      required: [id, plate, reason, priority, active, created_by, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        plate:
+          type: string
+        reason:
+          type: string
+        priority:
+          $ref: "#/components/schemas/Priority"
+        active:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        removed_by:
+          type: string
+        removed_at:
+          type: string
+          format: date-time
+    AlertStatus:
+      type: string
+      enum: [new, acknowledged, closed]
+    AlertOutcome:
+      type: string
+      enum: [confirmed, false_match, no_action]
+    AlertClosure:
+      type: object
+      required: [outcome]
+      additionalProperties: false
+      properties:
+        outcome:
+          $ref: "#/components/schemas/AlertOutcome"
+        note:
+          type: string
+          maxLength: 1000
+    Alert:
+      type: object
+      required: [id, version, status, priority, match, plate_watched, plate_read, reason, camera, sightings, first_seen_at, last_seen_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          description: Grows with every change
+        status:
+          $ref: "#/components/schemas/AlertStatus"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        match:
+          type: string
+          enum: [exact, lookalike]
+          description: lookalike means the plates differ only in characters that readers confuse
+        plate_watched:
+          type: string
+        plate_read:
+          type: string
+        reason:
+          type: string
+          description: Why the plate is watched
+        camera:
+          $ref: "#/components/schemas/CameraRef"
+        sightings:
+          type: integer
+          description: How many times this camera saw the plate while the alert was open
+        first_seen_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        acknowledged_by:
+          type: string
+        acknowledged_at:
+          type: string
+          format: date-time
+        closed_by:
+          type: string
+        closed_at:
+          type: string
+          format: date-time
+        outcome:
+          $ref: "#/components/schemas/AlertOutcome"
+        note:
+          type: string
+    VehicleClass:
+      type: string
+      enum: [car, suv, van, truck, bus, motorcycle]
+    Colour:
+      type: string
+      enum: [white, black, grey, silver, red, blue, green, yellow, brown]
+    PlateQuery:
+      type: object
+      required: [text, match]
+      additionalProperties: false
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 20
+          description: A plate, or for match "pattern" a plate with * for any characters and ? for one
+        match:
+          type: string
+          enum: [exact, pattern, similar]
+          description: similar also finds misread plates, up to max_distance wrong characters
+        max_distance:
+          type: integer
+          minimum: 1
+          maximum: 2
+          default: 1
+    DetectionSearch:
+      type: object
+      required: [from, to, reason]
+      additionalProperties: false
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        camera_ids:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: string
+            format: uuid
+        plate:
+          $ref: "#/components/schemas/PlateQuery"
+        vehicle_classes:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/VehicleClass"
+        colours:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Colour"
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+        cursor:
+          type: string
+          maxLength: 200
+    SimilarVehicleSearch:
+      type: object
+      required: [detection_id, from, to, reason]
+      additionalProperties: false
+      properties:
+        detection_id:
+          type: string
+          format: uuid
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        camera_ids:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: string
+            format: uuid
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+    Detection:
+      type: object
+      required: [id, camera, seen_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        camera:
+          $ref: "#/components/schemas/CameraRef"
+        seen_at:
+          type: string
+          format: date-time
+        plate:
+          type: object
+          required: [text, confidence]
+          properties:
+            text:
+              type: string
+            confidence:
+              type: number
+              format: float
+            distance:
+              type: integer
+              description: Characters that differ from the plate searched for
+        vehicle_class:
+          $ref: "#/components/schemas/VehicleClass"
+        colour:
+          $ref: "#/components/schemas/Colour"
+        snapshot_key:
+          type: string
+    AuditRecord:
+      type: object
+      required: [seq, at, actor, action]
+      properties:
+        seq:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+        action:
+          type: string
+        object:
+          type: string
+        reason:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+        remote_ip:
+          type: string
+    AuditVerification:
+      type: object
+      required: [valid, records]
+      properties:
+        valid:
+          type: boolean
+        records:
+          type: integer
+          format: int64
+        broken_at:
+          type: integer
+          format: int64
+          description: The first record that does not fit the chain
+        problem:
+          type: string

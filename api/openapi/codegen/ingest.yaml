@@ -1,0 +1,6 @@
+package: ingestapi
+output: internal/gen/ingestapi/ingestapi.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true

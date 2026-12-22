@@ -1,0 +1,10 @@
+package: operatorapi
+output: internal/gen/operatorapi/operatorapi.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  embedded-spec: true
+output-options:
+  # Server-sent events do not fit the generated response types; the route is mounted by hand.
+  exclude-operation-ids: [streamAlerts]

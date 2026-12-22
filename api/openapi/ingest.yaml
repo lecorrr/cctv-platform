@@ -1,0 +1,151 @@
+openapi: 3.0.3
+info:
+  title: Ingest API
+  version: 1.0.0
+  description: >
+    Smart cameras and analytics servers report the vehicles they see. A detection is stored once
+    however many times it is sent, so a device repeats a report until it gets an answer.
+servers:
+  - url: /
+security:
+  - deviceKey: []
+paths:
+  /v1/detections:
+    post:
+      operationId: reportDetections
+      summary: Report up to 500 detections
+      description: >
+        Each detection is checked on its own: the good ones are accepted and the bad ones are listed in
+        the answer with a reason. A rejected detection stays rejected, so the device should drop it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DetectionReport"
+      responses:
+        "202":
+          description: The accepted detections are stored in the event stream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportResult"
+        "400":
+          description: The request cannot be read. Sending it again will not help.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: The device key is missing, unknown or revoked
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The event stream did not confirm the report. Send all of it again later.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+components:
+  securitySchemes:
+    deviceKey:
+      type: http
+      scheme: bearer
+  schemas:
+    DetectionReport:
+      type: object
+      required: [detections]
+      properties:
+        detections:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/Detection"
+    Detection:
+      type: object
+      required: [id, camera_id, seen_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Made by the device, UUIDv7. A repeated report carries the same id.
+        camera_id:
+          type: string
+          format: uuid
+        seen_at:
+          type: string
+          format: date-time
+        plate:
+          $ref: "#/components/schemas/PlateRead"
+        vehicle_class:
+          type: string
+          enum: [car, suv, van, truck, bus, motorcycle]
+        colour:
+          type: string
+          enum: [white, black, grey, silver, red, blue, green, yellow, brown]
+        snapshot_key:
+          type: string
+          maxLength: 200
+          description: Where the device stored the picture
+        appearance:
+          $ref: "#/components/schemas/Appearance"
+    PlateRead:
+      type: object
+      required: [text, confidence]
+      properties:
+        text:
+          type: string
+          maxLength: 20
+          description: As read. Case, spaces, dashes and Cyrillic look-alike letters are normalised.
+        confidence:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+    Appearance:
+      type: object
+      required: [model, vector]
+      properties:
+        model:
+          type: string
+          maxLength: 60
+        vector:
+          type: string
+          format: byte
+          description: 256 little-endian 32-bit floats, base64
+    ReportResult:
+      type: object
+      required: [accepted, rejected]
+      properties:
+        accepted:
+          type: integer
+        rejected:
+          type: array
+          items:
+            $ref: "#/components/schemas/Rejection"
+    Rejection:
+      type: object
+      required: [index, reason]
+      properties:
+        index:
+          type: integer
+          description: Position in the report, from 0
+        reason:
+          type: string
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
