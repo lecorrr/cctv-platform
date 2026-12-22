@@ -5,11 +5,11 @@ set -eu
 cd "$(dirname "$0")/.."
 
 compose() { docker compose --profile demo --progress quiet "$@"; }
-opcli() { compose run --rm --no-TTY opcli "$@" 2>&1; }
-status() { compose run --rm --no-TTY ctl status 2>/dev/null; }
+opcli() { compose run --rm --no-TTY opcli "$@" < /dev/null 2>&1; }
+status() { compose run --rm --no-TTY ctl status < /dev/null 2> /dev/null; }
 
 search() { opcli search -reason "drill: does the search answer"; }
-alert() { timeout 60 docker compose --profile demo --progress quiet run --rm --no-TTY opcli alerts -count 1 2>/dev/null; }
+alert() { opcli alerts -count 1 -wait 20s; }
 
 stream_grows() {
     before=$(status | awk 'NR == 1 { print $1 }')
@@ -20,19 +20,19 @@ stream_grows() {
 
 # expect WHAT PATTERN COMMAND tries for a minute until the output of the command contains the pattern.
 expect() {
-    tries=1
+    printf '  %s ... ' "$1"
+    deadline=$(($(date +%s) + 60))
     while :; do
         output=$("$3") || true
         if printf '%s' "$output" | grep -Eq "$2"; then
-            echo "  ok  $1"
+            echo "ok"
             return
         fi
-        if [ "$tries" -ge 30 ]; then
-            printf '  FAILED  %s\n' "$1" >&2
-            printf '%s\n' "$output" | grep . | tail -n 3 >&2
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            echo "FAILED"
+            printf '%s\n' "$output" | grep . | tail -n 3
             exit 1
         fi
-        tries=$((tries + 1))
         sleep 2
     done
 }
@@ -41,6 +41,7 @@ expect() {
 trap 'compose up --detach --wait' EXIT
 trap 'exit 130' INT TERM
 
+echo "This takes about two minutes."
 echo "ClickHouse is away"
 compose stop clickhouse
 expect "searches say that a database is not available" "^opcli: 503" search

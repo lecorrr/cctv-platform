@@ -58,12 +58,12 @@ sees the Bridge cameras only and may not search. iryna is the auditor.
 make drill
 ```
 
-This one takes ClickHouse, Qdrant, PostgreSQL and NATS away one after the other, checks what
-still works each time, and then kills everything at once. At the end it counts:
+This one takes about two minutes. It stops ClickHouse, Qdrant, PostgreSQL and NATS one after the
+other, checks what still works each time, and then kills everything at once. At the end it counts:
 
 ```
 The traffic stops
-  ok  every detection arrived in ClickHouse and in Qdrant, and none became a dead letter
+  every detection arrived in ClickHouse and in Qdrant, and none became a dead letter ... ok
 10335 detections in the stream since 2026-12-22 16:05:52
 10335 in ClickHouse, 0 wait
 10335 vectors in Qdrant, 0 wait

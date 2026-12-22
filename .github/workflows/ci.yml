@@ -70,7 +70,7 @@ jobs:
       - name: Alerts arrive, searches answer and the audit log is intact
         run: make smoke
       - name: Every database goes away once, then the power
-        run: make drill
+        run: script --quiet --return --command 'make drill' /dev/null # in a terminal, like at a desk
       - name: Logs
         if: failure()
         run: docker compose --profile demo logs --tail 200

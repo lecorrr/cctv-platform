@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-opcli() { docker compose --progress quiet run --rm --no-TTY opcli "$@"; }
+opcli() { docker compose --progress quiet run --rm --no-TTY opcli "$@" < /dev/null; }
 
 fail() {
     echo "$1" >&2
@@ -12,7 +12,7 @@ fail() {
 }
 
 # The simulator meets a watched plate every few seconds.
-plate=$(timeout 120 docker compose --progress quiet run --rm --no-TTY opcli alerts -count 1 | awk '{ print $4 }')
+plate=$(opcli alerts -count 1 -wait 2m | awk '{ print $4 }')
 [ -n "$plate" ] || fail "no alert came"
 echo "alert:  $plate"
 

@@ -25,7 +25,7 @@ import (
 )
 
 const usage = `usage: opcli COMMAND
-  alerts [-count N]                              follow the alerts, or stop after N of them
+  alerts [-count N] [-wait 1m]                   follow the alerts, or stop after N of them or after a time
   search [-plate TEXT] [-match exact|pattern|similar] [-colour C] [-class C] [-hours H] -reason TEXT
   similar -detection ID [-hours H] -reason TEXT  vehicles that look like the one in a detection
   audit                                          the newest audit records and the check of the log (auditors)`
@@ -119,7 +119,13 @@ func (c *client) call(ctx context.Context, method, path string, body, into any) 
 func alerts(ctx context.Context, c *client, args []string) error {
 	flags := flag.NewFlagSet("alerts", flag.ExitOnError)
 	count := flags.Int("count", 0, "")
+	wait := flags.Duration("wait", 0, "")
 	_ = flags.Parse(args)
+	if *wait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, *wait, fmt.Errorf("the alerts did not come within %s", *wait))
+		defer cancel()
+	}
 	resp, err := c.request(ctx, http.MethodGet, "/v1/alerts/stream", nil)
 	if err != nil {
 		return err
@@ -145,6 +151,9 @@ func alerts(ctx context.Context, c *client, args []string) error {
 		if seen++; seen == *count {
 			return nil
 		}
+	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
 	}
 	if err := lines.Err(); err != nil {
 		return err

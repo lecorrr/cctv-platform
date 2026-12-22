@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2, 2026-12-22
+
+- `make drill` and `make smoke` hung in a terminal: `timeout` moved Docker Compose to its background,
+  where reading the keyboard stops a program. `opcli alerts` now has a time limit of its own.
+- The drill shows which check it is waiting for.
+
 ## 0.1.1, 2026-12-22
 
 - `make drill` failed with Docker Compose 2, which prints an empty line after a command that fails.
