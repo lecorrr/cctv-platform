@@ -27,6 +27,8 @@ const (
 
 var (
 	regions = []string{"AA", "AB", "AC", "AE", "AH", "AI", "AK", "AM", "AO", "AP", "AT", "AX", "BA", "BB", "BC", "BE", "BH", "BI", "BK", "BM", "BO", "BT", "BX", "CA", "CB", "CE", "KA"}
+	// A class stands here as often as it is on the road.
+	classes = []string{"car", "car", "car", "suv", "suv", "van", "truck", "bus", "motorcycle"}
 	// What a reader takes for what, in both directions.
 	confusions = map[byte]string{'O': "0", '0': "O", 'I': "1", '1': "I", 'B': "8", '8': "B"}
 )
@@ -50,7 +52,7 @@ func NewWorld(seed uint64, vehicles int, cameras []uuid.UUID) *World {
 	w := &World{cameras: cameras, random: rand.New(rand.NewPCG(seed, 0))}
 	taken := make(map[string]bool, vehicles)
 	for len(w.Vehicles) < vehicles {
-		v := Vehicle{Plate: w.plate(), Class: w.weighted("car", "car", "car", "suv", "suv", "van", "truck", "bus", "motorcycle"), Colour: w.pick(detection.Colours()), seed: w.random.Uint64()}
+		v := Vehicle{Plate: w.plate(), Class: w.pick(classes), Colour: w.pick(detection.Colours()), seed: w.random.Uint64()}
 		if !taken[v.Plate] {
 			taken[v.Plate] = true
 			w.Vehicles = append(w.Vehicles, v)
@@ -73,25 +75,27 @@ func (w *World) characters(from string, n int) string {
 
 func (w *World) pick(from []string) string { return from[w.random.IntN(len(from))] }
 
-func (w *World) weighted(from ...string) string { return w.pick(from) }
-
-// Next is a vehicle in front of a camera at a moment. Few vehicles make most of the traffic.
-func (w *World) Next(at time.Time) (detection.Detection, *Vehicle) {
-	index := int(float64(len(w.Vehicles)) * math.Pow(w.random.Float64(), 3))
-	return w.See(&w.Vehicles[index], w.cameras[w.random.IntN(len(w.cameras))], at)
+// Next is a vehicle in front of a camera at a moment. Some vehicles pass far more often than others. The
+// appearance vector takes most of the time, so it is optional.
+func (w *World) Next(at time.Time, withAppearance bool) (detection.Detection, *Vehicle) {
+	index := int(float64(len(w.Vehicles)) * math.Pow(w.random.Float64(), 1.5))
+	return w.See(&w.Vehicles[index], w.cameras[w.random.IntN(len(w.cameras))], at, withAppearance)
 }
 
-func (w *World) See(v *Vehicle, camera uuid.UUID, at time.Time) (detection.Detection, *Vehicle) {
+func (w *World) See(v *Vehicle, camera uuid.UUID, at time.Time, withAppearance bool) (detection.Detection, *Vehicle) {
 	at = at.UTC().Truncate(time.Millisecond)
 	id, err := uuid.NewV7()
 	if err != nil {
 		panic(err) // the system has no randomness
 	}
-	return detection.Detection{
+	d := detection.Detection{
 		ID: id, CameraID: camera, SeenAt: at, ReceivedAt: at, Plate: w.read(v.Plate),
 		VehicleClass: v.Class, Colour: v.Colour, SnapshotKey: at.Format("2006/01/02/") + id.String() + ".jpg",
-		Appearance: w.look(v),
-	}, v
+	}
+	if withAppearance {
+		d.Appearance = w.look(v)
+	}
+	return d, v
 }
 
 // read returns nil when the reader gave up.

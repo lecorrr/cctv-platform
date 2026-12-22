@@ -73,7 +73,7 @@ func (p *platform) env(role, natsUser string) []string {
 		"NATS_URL="+cfg.URL, "NATS_USER="+cfg.User, "NATS_PASSWORD="+cfg.Password,
 		"CLICKHOUSE_ADDR="+p.clickhouse.Addr, "CLICKHOUSE_DATABASE="+p.clickhouse.Database,
 		"CLICKHOUSE_USER="+p.clickhouse.User, "CLICKHOUSE_PASSWORD="+p.clickhouse.Password,
-		"QDRANT_HOST="+p.qdrant.Host, "QDRANT_API_KEY="+p.qdrant.APIKey, "QDRANT_COLLECTION="+p.qdrant.Collection,
+		"QDRANT_HOST="+p.qdrant.Host, fmt.Sprintf("QDRANT_PORT=%d", p.qdrant.Port), "QDRANT_API_KEY="+p.qdrant.APIKey, "QDRANT_COLLECTION="+p.qdrant.Collection,
 	)
 }
 
@@ -179,7 +179,7 @@ func TestNothingIsLostOrCountedTwice(t *testing.T) {
 	for i := range batches {
 		batch := make([]detection.Detection, batchSize)
 		for j := range batch {
-			d, _ := world.Next(begin.Add(time.Duration(i*batchSize+j) * 500 * time.Millisecond))
+			d, _ := world.Next(begin.Add(time.Duration(i*batchSize+j)*500*time.Millisecond), true)
 			batch[j], want[d.ID] = d, d
 			if d.Plate != nil {
 				for _, m := range list.Find(d.Plate.Text, d.Plate.Confidence, d.SeenAt) {

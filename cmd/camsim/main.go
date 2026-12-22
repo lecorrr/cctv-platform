@@ -44,7 +44,7 @@ func setup(s *service.Service, cfg config) error {
 			case now := <-tick.C:
 				batch := make([]detection.Detection, 0, 1+cfg.Rate/4)
 				for range max(1, cfg.Rate/int(time.Second/reportInterval)) {
-					d, _ := world.Next(now)
+					d, _ := world.Next(now, true)
 					batch = append(batch, d)
 				}
 				rejected, err := reporter.Report(ctx, batch)

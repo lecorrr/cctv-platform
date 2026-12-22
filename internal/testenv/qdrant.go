@@ -5,6 +5,7 @@ package testenv
 import (
 	"context"
 	"crypto/rand"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +17,13 @@ import (
 )
 
 // StartQdrant returns the access to an empty collection of its own for one test.
-// It needs TEST_QDRANT_HOST and TEST_QDRANT_API_KEY of a server for tests.
+// It needs TEST_QDRANT_HOST, TEST_QDRANT_PORT and TEST_QDRANT_API_KEY of a server for tests.
 func StartQdrant(t *testing.T) qdrant.Config {
 	t.Helper()
+	port, err := strconv.Atoi(Require(t, "TEST_QDRANT_PORT"))
+	require.NoError(t, err)
 	cfg := qdrant.Config{
-		Host: Require(t, "TEST_QDRANT_HOST"), Port: 6334, APIKey: Require(t, "TEST_QDRANT_API_KEY"),
+		Host: Require(t, "TEST_QDRANT_HOST"), Port: port, APIKey: Require(t, "TEST_QDRANT_API_KEY"),
 		Collection: "test_" + strings.ToLower(rand.Text()[:12]),
 	}
 	index, err := qdrant.Open(cfg)
