@@ -37,6 +37,5 @@ func setup(s *service.Service, cfg config) error {
 	s.Needs("nats", func(context.Context) error { return bus.Ping(nc) })
 	s.Needs("devices", devices.Ready)
 	s.Go("devices", devices.Run)
-	s.ServeHTTP("api", cfg.Addr, ingest.Handler(devices, js, s.Log))
-	return nil
+	return s.ServeHTTP("api", cfg.Addr, ingest.Handler(devices, js, s.Log))
 }

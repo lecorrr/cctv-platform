@@ -62,6 +62,5 @@ func setup(s *service.Service, cfg config) error {
 	s.Needs("nats", func(context.Context) error { return bus.Ping(nc) })
 	s.Go("outbox", outbox.Run)
 	s.Go("audit head", func(ctx context.Context) error { return operator.KeepAuditHead(ctx, deps) })
-	s.ServeHTTP("api", cfg.Addr, handler)
-	return nil
+	return s.ServeHTTP("api", cfg.Addr, handler)
 }

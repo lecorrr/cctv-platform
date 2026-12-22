@@ -19,6 +19,7 @@ x-program: &program
 x-service: &service
   <<: *program
   restart: unless-stopped
+  stop_grace_period: 25s # a service gives itself 20 to finish what it is doing
   mem_limit: 256m
   depends_on:
     setup:

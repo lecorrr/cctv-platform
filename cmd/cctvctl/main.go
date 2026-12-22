@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"os/user"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -343,25 +344,27 @@ func status(ctx context.Context, _ []string) error {
 		return err
 	}
 	defer events.Close()
-	rows, err := events.Count(ctx)
-	if err != nil {
-		return err
-	}
 	index, err := qdrant.Open(cfg.Qdrant)
 	if err != nil {
 		return err
 	}
 	defer index.Close()
-	vectors, err := index.Count(ctx)
-	if err != nil {
-		return err
-	}
+
 	fmt.Printf("%d detections in the stream since %s\n", stream.Detections, stream.Since.Local().Format(time.DateTime))
-	fmt.Printf("%d in ClickHouse, %d wait\n", rows, stream.Waiting[bus.IndexEvents])
-	fmt.Printf("%d vectors in Qdrant, %d wait\n", vectors, stream.Waiting[bus.IndexVectors])
+	rows, noRows := events.Count(ctx)
+	fmt.Printf("%s in ClickHouse, %d wait\n", number(rows, noRows), stream.Waiting[bus.IndexEvents])
+	vectors, noVectors := index.Count(ctx)
+	fmt.Printf("%s vectors in Qdrant, %d wait\n", number(vectors, noVectors), stream.Waiting[bus.IndexVectors])
 	fmt.Printf("%d wait for the watchlist\n", stream.Waiting[bus.RaiseAlerts])
 	fmt.Printf("%d dead letters\n", stream.DeadLetters)
-	return nil
+	return errors.Join(noRows, noVectors)
+}
+
+func number(count uint64, err error) string {
+	if err != nil {
+		return "?"
+	}
+	return strconv.FormatUint(count, 10)
 }
 
 func reindex(ctx context.Context, args []string) error {

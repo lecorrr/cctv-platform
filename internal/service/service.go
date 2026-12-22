@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,6 +37,8 @@ type Service struct {
 
 	group *errgroup.Group
 	ctx   context.Context
+
+	started atomic.Bool
 
 	mu     sync.Mutex
 	checks map[string]func(context.Context) error
@@ -70,10 +73,13 @@ func run[C any](name string, setup func(*Service, C) error) error {
 	defer stop()
 	group, ctx := errgroup.WithContext(ctx)
 	s := &Service{Log: log, group: group, ctx: ctx, checks: map[string]func(context.Context) error{}}
-	s.ServeHTTP("monitor", base.MonitorAddr, s.monitor())
+	if err := s.ServeHTTP("monitor", base.MonitorAddr, s.monitor()); err != nil {
+		return err
+	}
 	if err := setup(s, cfg); err != nil {
 		return err
 	}
+	s.started.Store(true)
 	log.Info("started")
 	<-ctx.Done()
 	// A second signal ends the process at once.
@@ -112,9 +118,13 @@ func (s *Service) Needs(name string, check func(context.Context) error) {
 	s.checks[name] = check
 }
 
-func (s *Service) ServeHTTP(part, addr string, handler http.Handler) {
+// ServeHTTP returns when the port is open.
+func (s *Service) ServeHTTP(part, addr string, handler http.Handler) error {
+	listener, err := new(net.ListenConfig).Listen(s.ctx, "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("%s: %w", part, err)
+	}
 	server := &http.Server{
-		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -132,11 +142,12 @@ func (s *Service) ServeHTTP(part, addr string, handler http.Handler) {
 			defer cancel()
 			stopped <- server.Shutdown(ctx)
 		}()
-		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
 		return <-stopped
 	})
+	return nil
 }
 
 func (s *Service) monitor() http.Handler {
@@ -157,6 +168,10 @@ func (s *Service) monitor() http.Handler {
 }
 
 func (s *Service) ready(ctx context.Context) (map[string]string, bool) {
+	// Before that, not every check is there and not every port is open.
+	if !s.started.Load() {
+		return map[string]string{"version": Version, "setup": "not finished"}, false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result, ready := map[string]string{"version": Version}, true
