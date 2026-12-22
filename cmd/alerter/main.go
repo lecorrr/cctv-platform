@@ -47,7 +47,7 @@ func setup(s *service.Service, cfg config) error {
 	s.Needs("watchlist", alerts.Ready)
 
 	worker := bus.Worker[detection.Detection]{
-		JetStream: js, Consumer: bus.RaiseAlerts, BatchSize: 500, MaxWait: 50 * time.Millisecond,
+		JetStream: js, Stream: bus.Detections, Consumer: bus.RaiseAlerts, BatchSize: 500, MaxWait: 50 * time.Millisecond,
 		Decode: detection.Decode, Handle: alerts.Handle, Log: s.Log,
 	}
 	s.Go("outbox", outbox.Run)

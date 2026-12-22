@@ -19,7 +19,7 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/bus"
 )
 
-var natsUsers = []string{"setup", "ingest", "indexer", "alerter", "api"}
+var natsUsers = []string{"setup", "ingest", "indexer", "alerter", "recorder", "api"}
 
 // NATS is a real server in this process, with the users and permissions of the deployed configuration.
 type NATS struct {

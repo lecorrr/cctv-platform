@@ -52,6 +52,7 @@ func Permanent(err error) error { return &permanentError{err} }
 // A message may be handled twice, so Handle must be idempotent.
 type Worker[T any] struct {
 	JetStream jetstream.JetStream
+	Stream    string
 	Consumer  string
 	BatchSize int
 	// How long to wait for a full batch.
@@ -68,7 +69,7 @@ type received[T any] struct {
 
 func (w *Worker[T]) Run(ctx context.Context) error {
 	log := w.Log.With("consumer", w.Consumer)
-	watch := lagWatch{js: w.JetStream, consumer: w.Consumer, log: log}
+	watch := lagWatch{js: w.JetStream, stream: w.Stream, consumer: w.Consumer, log: log}
 	go watch.run(ctx)
 
 	var consumer jetstream.Consumer
@@ -76,7 +77,7 @@ func (w *Worker[T]) Run(ctx context.Context) error {
 		var err error
 		if consumer == nil {
 			if err = watch.check(ctx); err == nil {
-				consumer, err = w.JetStream.Consumer(ctx, Detections, w.Consumer)
+				consumer, err = w.JetStream.Consumer(ctx, w.Stream, w.Consumer)
 			}
 		}
 		if err == nil {

@@ -55,7 +55,7 @@ func startWorker(t *testing.T, n *testenv.NATS, s *store) (stop func()) {
 	t.Helper()
 	_, js := n.Connect("indexer")
 	worker := bus.Worker[string]{
-		JetStream: js, Consumer: bus.IndexEvents, BatchSize: 10, MaxWait: 50 * time.Millisecond,
+		JetStream: js, Stream: bus.Detections, Consumer: bus.IndexEvents, BatchSize: 10, MaxWait: 50 * time.Millisecond,
 		Decode: func(data []byte) (string, error) {
 			if string(data) == "garbage" {
 				return "", errors.New("not a detection")

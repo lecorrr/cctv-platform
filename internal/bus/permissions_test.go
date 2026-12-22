@@ -21,6 +21,8 @@ func TestServicesCannotLeaveTheirRole(t *testing.T) {
 		"ingest deletes the stream":      {"ingest", "$JS.API.STREAM.DELETE.DETECTIONS"},
 		"indexer reports detections":     {"indexer", "detections.v1.vehicle.x"},
 		"alerter takes another consumer": {"alerter", "$JS.API.CONSUMER.MSG.NEXT.DETECTIONS.index-events"},
+		"recorder forges an alert":       {"recorder", "alerts.v1.x"},
+		"recorder reads detections":      {"recorder", "$JS.API.CONSUMER.MSG.NEXT.DETECTIONS.raise-alerts"},
 		"api reports detections":         {"api", "detections.v1.vehicle.x"},
 		"api deletes audit heads":        {"api", "$JS.API.STREAM.PURGE.AUDIT_HEADS"},
 	} {

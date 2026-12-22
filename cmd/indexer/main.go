@@ -46,11 +46,11 @@ func setup(s *service.Service, cfg config) error {
 
 	// ClickHouse wants few large inserts. A second is also how long a new detection stays out of the searches.
 	eventWorker := bus.Worker[detection.Detection]{
-		JetStream: js, Consumer: bus.IndexEvents, BatchSize: 5000, MaxWait: time.Second,
+		JetStream: js, Stream: bus.Detections, Consumer: bus.IndexEvents, BatchSize: 5000, MaxWait: time.Second,
 		Decode: detection.Decode, Handle: events.Insert, Log: s.Log,
 	}
 	vectorWorker := bus.Worker[detection.Detection]{
-		JetStream: js, Consumer: bus.IndexVectors, BatchSize: 500, MaxWait: time.Second,
+		JetStream: js, Stream: bus.Detections, Consumer: bus.IndexVectors, BatchSize: 500, MaxWait: time.Second,
 		Decode: detection.Decode, Handle: vectors.Upsert, Log: s.Log,
 	}
 	s.Go("events", eventWorker.Run)

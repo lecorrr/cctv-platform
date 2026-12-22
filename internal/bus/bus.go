@@ -58,6 +58,7 @@ const (
 	IndexEvents  = "index-events"
 	IndexVectors = "index-vectors"
 	RaiseAlerts  = "raise-alerts"
+	KeepVideos   = "keep-videos"
 
 	// WatchlistChanged carries no data and is not stored: it only makes the alerter reload early.
 	WatchlistChanged = "watchlist.v1.changed"
@@ -117,18 +118,25 @@ func streams(sizes Sizes) []jetstream.StreamConfig {
 	}
 }
 
-func consumers() []jetstream.ConsumerConfig {
-	return []jetstream.ConsumerConfig{
-		{Durable: IndexEvents, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 20_000},
-		{Durable: IndexVectors, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 5_000},
-		{Durable: RaiseAlerts, FilterSubject: detection.VehicleSubjects, AckWait: alertAckWait, MaxAckPending: 5_000},
+// consumers are listed by the stream that they read.
+func consumers() map[string][]jetstream.ConsumerConfig {
+	return map[string][]jetstream.ConsumerConfig{
+		Detections: {
+			{Durable: IndexEvents, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 20_000},
+			{Durable: IndexVectors, FilterSubject: detection.VehicleSubjects, AckWait: ackWait, MaxAckPending: 5_000},
+			{Durable: RaiseAlerts, FilterSubject: detection.VehicleSubjects, AckWait: alertAckWait, MaxAckPending: 5_000},
+		},
+		Alerts: {
+			// Alerts from before the first recording have no video, so it starts with the next one.
+			{Durable: KeepVideos, FilterSubject: alert.ChangeSubjects, DeliverPolicy: jetstream.DeliverNewPolicy, AckWait: alertAckWait, MaxAckPending: 1_000},
+		},
 	}
 }
 
 // Reindex lets IndexEvents or IndexVectors start again from the oldest detection in the stream, to fill an index that
 // was lost. The indexer may keep running.
 func Reindex(ctx context.Context, js jetstream.JetStream, consumer string) error {
-	for _, cfg := range consumers() {
+	for _, cfg := range consumers()[Detections] {
 		if cfg.Durable != consumer {
 			continue
 		}
@@ -150,9 +158,11 @@ func Setup(ctx context.Context, js jetstream.JetStream, sizes Sizes) error {
 			return fmt.Errorf("stream %s: %w", cfg.Name, err)
 		}
 	}
-	for _, cfg := range consumers() {
-		if _, err := js.CreateOrUpdateConsumer(ctx, Detections, cfg); err != nil {
-			return fmt.Errorf("consumer %s: %w", cfg.Durable, err)
+	for stream, configs := range consumers() {
+		for _, cfg := range configs {
+			if _, err := js.CreateOrUpdateConsumer(ctx, stream, cfg); err != nil {
+				return fmt.Errorf("consumer %s: %w", cfg.Durable, err)
+			}
 		}
 	}
 	return nil

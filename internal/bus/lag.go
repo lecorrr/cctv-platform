@@ -31,6 +31,7 @@ var (
 // and a gap between it and the oldest detection is a loss.
 type lagWatch struct {
 	js       jetstream.JetStream
+	stream   string
 	consumer string
 	log      *slog.Logger
 }
@@ -45,16 +46,19 @@ func (l *lagWatch) run(ctx context.Context) {
 
 func (l *lagWatch) check(ctx context.Context) error {
 	// The stream comes first, so that the consumer is not blamed for messages that arrive in between.
-	stream, err := l.js.Stream(ctx, Detections)
+	stream, err := l.js.Stream(ctx, l.stream)
 	if err != nil {
 		return err
 	}
-	consumer, err := l.js.Consumer(ctx, Detections, l.consumer)
+	consumer, err := l.js.Consumer(ctx, l.stream, l.consumer)
 	if err != nil {
 		return err
 	}
 	state, info := stream.CachedInfo().State, consumer.CachedInfo()
 	pending.WithLabelValues(l.consumer).Set(float64(info.NumPending + uint64(info.NumAckPending)))
+	if l.stream != Detections {
+		return nil // only that one has a limit on its size, the others keep their messages for a week and longer
+	}
 
 	done, revision, err := l.progress(ctx)
 	if err != nil {

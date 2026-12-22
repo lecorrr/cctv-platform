@@ -8,7 +8,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-// State is what the stream holds and how much of it waits for each consumer.
+// State is what the stream of detections holds and how much of it waits for each consumer.
 type State struct {
 	Detections  uint64
 	Since       time.Time
@@ -23,7 +23,7 @@ func ReadState(ctx context.Context, js jetstream.JetStream) (State, error) {
 	}
 	info := stream.CachedInfo().State
 	state := State{Detections: info.Msgs, Since: info.FirstTime, Waiting: map[string]uint64{}}
-	for _, cfg := range consumers() {
+	for _, cfg := range consumers()[Detections] {
 		consumer, err := stream.Consumer(ctx, cfg.Durable)
 		if err != nil {
 			return State{}, fmt.Errorf("read the state of %s: %w", cfg.Durable, err)
