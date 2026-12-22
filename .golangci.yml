@@ -35,35 +35,50 @@ linters:
         # The rules of the domain are tested without a database and without a network, see ARCHITECTURE.md.
         core:
           files:
-            - "**/internal/{access,alert,audit,detection,plate,search,watchlist}/*.go"
+            - "**/internal/{access,alert,audit,detection,plate,sealed,search,video,watchlist}/*.go"
           deny:
             - pkg: github.com/lecorrr/cctv-platform/internal/bus
               desc: the core does not know how messages travel
             - pkg: github.com/lecorrr/cctv-platform/internal/clickhouse
               desc: the core does not know where detections are kept
+            - pkg: github.com/lecorrr/cctv-platform/internal/mediamtx
+              desc: the core does not know who records
+            - pkg: github.com/lecorrr/cctv-platform/internal/onvif
+              desc: the core does not know how cameras are asked
             - pkg: github.com/lecorrr/cctv-platform/internal/postgres
               desc: the core does not know where records are kept
             - pkg: github.com/lecorrr/cctv-platform/internal/qdrant
               desc: the core does not know where vectors are kept
+            - pkg: github.com/lecorrr/cctv-platform/internal/videofiles
+              desc: the core does not know where videos are kept
             - pkg: github.com/nats-io
               desc: use internal/bus from a service
             - pkg: net/http
               desc: the core does not talk to the network
-        # A database package that needs another one means that two of them share a job.
+        # An adapter that needs another one means that two of them share a job.
         adapters:
           files:
             - "**/internal/clickhouse/*.go"
+            - "**/internal/mediamtx/*.go"
+            - "**/internal/onvif/*.go"
             - "**/internal/postgres/*.go"
             - "**/internal/qdrant/*.go"
+            - "**/internal/videofiles/*.go"
             - "!$test"
           deny:
             - pkg: github.com/lecorrr/cctv-platform/internal/bus
               desc: adapters do not know each other
             - pkg: github.com/lecorrr/cctv-platform/internal/clickhouse$
               desc: adapters do not know each other
+            - pkg: github.com/lecorrr/cctv-platform/internal/mediamtx$
+              desc: adapters do not know each other
+            - pkg: github.com/lecorrr/cctv-platform/internal/onvif$
+              desc: adapters do not know each other
             - pkg: github.com/lecorrr/cctv-platform/internal/postgres$
               desc: adapters do not know each other
             - pkg: github.com/lecorrr/cctv-platform/internal/qdrant$
+              desc: adapters do not know each other
+            - pkg: github.com/lecorrr/cctv-platform/internal/videofiles$
               desc: adapters do not know each other
 
 formatters:
