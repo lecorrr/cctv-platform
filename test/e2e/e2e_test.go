@@ -41,6 +41,8 @@ type platform struct {
 	db         *testenv.Postgres
 	clickhouse clickhouse.Config
 	qdrant     qdrant.Config
+	media      testenv.MediaMTX
+	videos     string
 	ports      map[string]int
 	running    map[string]*exec.Cmd
 }
@@ -48,7 +50,8 @@ type platform struct {
 func build(t *testing.T) *platform {
 	t.Helper()
 	p := &platform{t: t, bin: t.TempDir(), nats: testenv.StartNATS(t), db: testenv.StartPostgres(t),
-		clickhouse: testenv.StartClickHouse(t), qdrant: testenv.StartQdrant(t), ports: map[string]int{}, running: map[string]*exec.Cmd{}}
+		clickhouse: testenv.StartClickHouse(t), qdrant: testenv.StartQdrant(t), media: testenv.StartMediaMTX(t), videos: t.TempDir(),
+		ports: map[string]int{}, running: map[string]*exec.Cmd{}}
 	cmd := exec.Command("go", "build", "-o", p.bin, "./cmd/...")
 	cmd.Dir = testenv.RepoRoot()
 	out, err := cmd.CombinedOutput()
@@ -62,8 +65,8 @@ func build(t *testing.T) *platform {
 	return p
 }
 
-func (p *platform) env(role, natsUser string) []string {
-	cfg := p.nats.Config(natsUser)
+func (p *platform) env(role, user string) []string {
+	cfg, media := p.nats.Config(user), p.media.Access(user)
 	url := p.db.OwnerURL()
 	if role != "" {
 		url = p.db.RoleURL(role)
@@ -74,16 +77,60 @@ func (p *platform) env(role, natsUser string) []string {
 		"CLICKHOUSE_ADDR="+p.clickhouse.Addr, "CLICKHOUSE_DATABASE="+p.clickhouse.Database,
 		"CLICKHOUSE_USER="+p.clickhouse.User, "CLICKHOUSE_PASSWORD="+p.clickhouse.Password,
 		"QDRANT_HOST="+p.qdrant.Host, fmt.Sprintf("QDRANT_PORT=%d", p.qdrant.Port), "QDRANT_API_KEY="+p.qdrant.APIKey, "QDRANT_COLLECTION="+p.qdrant.Collection,
+		"MEDIA_CONTROL_URL="+p.media.ControlURL, "MEDIA_PLAYBACK_URL="+p.media.PlaybackURL, "MEDIA_USER="+media.User, "MEDIA_PASSWORD="+media.Password,
+		"RECORDINGS_MAX_AGE=1h", "VIDEO_FOLDER="+p.videos, "CAMERA_SECRET="+strings.Repeat("secret", 8),
+		"INGEST_DB_PASSWORD=test", "ALERTER_DB_PASSWORD=test", "RECORDER_DB_PASSWORD=test", "API_DB_PASSWORD=test",
 	)
 }
 
 func (p *platform) ctl(stdin string, args ...string) string {
 	p.t.Helper()
+	out, err := p.tryCtl(stdin, args...)
+	require.NoError(p.t, err, "cctvctl %s: %s", strings.Join(args, " "), out)
+	return out
+}
+
+func (p *platform) tryCtl(stdin string, args ...string) (string, error) {
 	cmd := exec.Command(filepath.Join(p.bin, "cctvctl"), args...)
 	cmd.Env, cmd.Stdin = p.env("", "setup"), strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
-	require.NoError(p.t, err, "cctvctl %s: %s", strings.Join(args, " "), out)
-	return string(out)
+	return string(out), err
+}
+
+// addDevice returns the key of a new device and the ids of its cameras.
+func (p *platform) addDevice(cameras ...string) (key string, ids map[string]uuid.UUID) {
+	p.t.Helper()
+	args := []string{"device", "add", "-name", "gate server"}
+	for _, c := range cameras {
+		args = append(args, "-camera", c)
+	}
+	var device struct {
+		Key     string
+		Cameras map[string]uuid.UUID
+	}
+	registered := p.ctl("", args...)
+	require.NoError(p.t, json.Unmarshal([]byte(registered), &device), registered)
+	return device.Key, device.Cameras
+}
+
+func (p *platform) signIn() string {
+	p.t.Helper()
+	p.ctl(password+"\n", "user", "add", "-login", "olena", "-role", "supervisor", "-groups", "north,south")
+	return p.call("", "POST", "/v1/sessions", map[string]string{"login": "olena", "password": password})["token"].(string)
+}
+
+func (p *platform) reporter(key string) *sim.Reporter {
+	return &sim.Reporter{URL: fmt.Sprintf("http://127.0.0.1:%d", p.ports["ingest"]), Key: key, Client: &http.Client{Timeout: 10 * time.Second}}
+}
+
+// stop ends every program as a deployment does.
+func (p *platform) stop() {
+	p.t.Helper()
+	for name, cmd := range p.running {
+		require.NoError(p.t, cmd.Process.Signal(syscall.SIGTERM))
+		assert.NoError(p.t, cmd.Wait(), "%s must stop cleanly", name)
+		delete(p.running, name)
+	}
 }
 
 func (p *platform) start(name string) {
@@ -124,6 +171,13 @@ func freePort(t *testing.T) int {
 
 func (p *platform) call(token, method, path string, body any) map[string]any {
 	p.t.Helper()
+	var decoded map[string]any
+	require.NoError(p.t, json.Unmarshal(p.fetch(token, method, path, body), &decoded))
+	return decoded
+}
+
+func (p *platform) fetch(token, method, path string, body any) []byte {
+	p.t.Helper()
 	data, err := json.Marshal(body)
 	require.NoError(p.t, err)
 	req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", p.ports["api"], path), bytes.NewReader(data))
@@ -136,9 +190,7 @@ func (p *platform) call(token, method, path string, body any) map[string]any {
 	answer, err := io.ReadAll(resp.Body)
 	require.NoError(p.t, err)
 	require.Less(p.t, resp.StatusCode, 300, "%s %s: %s", method, path, answer)
-	var decoded map[string]any
-	require.NoError(p.t, json.Unmarshal(answer, &decoded))
-	return decoded
+	return answer
 }
 
 func TestNothingIsLostOrCountedTwice(t *testing.T) {
@@ -146,19 +198,13 @@ func TestNothingIsLostOrCountedTwice(t *testing.T) {
 	p.ctl("", "setup")
 	p.ctl("", "setup") // it can run on every deployment
 
-	var device struct {
-		Key     string
-		Cameras map[string]uuid.UUID
-	}
-	registered := p.ctl("", "device", "add", "-name", "gate server", "-camera", "north 1=north", "-camera", "north 2=north", "-camera", "south 1=south")
-	require.NoError(t, json.Unmarshal([]byte(registered), &device), registered)
-	p.ctl(password+"\n", "user", "add", "-login", "olena", "-role", "supervisor", "-groups", "north,south")
+	key, ids := p.addDevice("north 1=north", "north 2=north", "south 1=south")
 	for _, name := range []string{"ingest", "indexer", "alerter", "api"} {
 		p.start(name)
 	}
-	token := p.call("", "POST", "/v1/sessions", map[string]string{"login": "olena", "password": password})["token"].(string)
+	token := p.signIn()
 
-	cameras := []uuid.UUID{device.Cameras["north 1"], device.Cameras["north 2"], device.Cameras["south 1"]}
+	cameras := []uuid.UUID{ids["north 1"], ids["north 2"], ids["south 1"]}
 	world := sim.NewWorld(7, 300, cameras)
 	var watched []watchlist.Entry
 	for i := range 20 {
@@ -169,7 +215,7 @@ func TestNothingIsLostOrCountedTwice(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // the alerter reloads the list within milliseconds
 	list := watchlist.NewList(watched)
 
-	reporter := &sim.Reporter{URL: fmt.Sprintf("http://127.0.0.1:%d", p.ports["ingest"]), Key: device.Key, Client: &http.Client{Timeout: 10 * time.Second}}
+	reporter := p.reporter(key)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	const batches, batchSize = 80, 50
@@ -269,9 +315,5 @@ func TestNothingIsLostOrCountedTwice(t *testing.T) {
 		assert.Contains(t, status, line)
 	}
 	assert.Contains(t, p.ctl("", "audit", "verify"), "the chain is intact")
-	for name, cmd := range p.running {
-		require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
-		assert.NoError(t, cmd.Wait(), "%s must stop cleanly", name)
-		delete(p.running, name)
-	}
+	p.stop()
 }
