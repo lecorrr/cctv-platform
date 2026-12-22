@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -77,6 +78,48 @@ func (e AlertStatus) Valid() bool {
 	case Closed:
 		return true
 	case New:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlertVideoState.
+const (
+	Missing AlertVideoState = "missing"
+	Pending AlertVideoState = "pending"
+	Stored  AlertVideoState = "stored"
+)
+
+// Valid indicates whether the value is a known member of the AlertVideoState enum.
+func (e AlertVideoState) Valid() bool {
+	switch e {
+	case Missing:
+		return true
+	case Pending:
+		return true
+	case Stored:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CameraVideoState.
+const (
+	Offline   CameraVideoState = "offline"
+	Recording CameraVideoState = "recording"
+	Unknown   CameraVideoState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the CameraVideoState enum.
+func (e CameraVideoState) Valid() bool {
+	switch e {
+	case Offline:
+		return true
+	case Recording:
+		return true
+	case Unknown:
 		return true
 	default:
 		return false
@@ -243,6 +286,9 @@ type Alert struct {
 
 	// Version Grows with every change
 	Version int `json:"version"`
+
+	// Video Absent when the camera has no video
+	Video *AlertVideo `json:"video,omitempty"`
 }
 
 // AlertMatch lookalike means the plates differ only in characters that readers confuse
@@ -259,6 +305,24 @@ type AlertOutcome string
 
 // AlertStatus defines model for AlertStatus.
 type AlertStatus string
+
+// AlertVideo Absent when the camera has no video
+type AlertVideo struct {
+	EndsAt time.Time `json:"ends_at"`
+
+	// Sha256 In hexadecimal, once it is stored
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// Size In bytes, once it is stored
+	Size     *int64    `json:"size,omitempty"`
+	StartsAt time.Time `json:"starts_at"`
+
+	// State missing means that the camera was not recorded at that time
+	State AlertVideoState `json:"state"`
+}
+
+// AlertVideoState missing means that the camera was not recorded at that time
+type AlertVideoState string
 
 // AuditRecord defines model for AuditRecord.
 type AuditRecord struct {
@@ -286,6 +350,9 @@ type Camera struct {
 	Group string             `json:"group"`
 	Id    openapi_types.UUID `json:"id"`
 	Name  string             `json:"name"`
+
+	// Video Absent for a camera that only reports detections
+	Video *CameraVideo `json:"video,omitempty"`
 }
 
 // CameraRef defines model for CameraRef.
@@ -293,6 +360,17 @@ type CameraRef struct {
 	Id   openapi_types.UUID `json:"id"`
 	Name string             `json:"name"`
 }
+
+// CameraVideo Absent for a camera that only reports detections
+type CameraVideo struct {
+	Since time.Time `json:"since"`
+
+	// State unknown means that nobody has looked for some minutes
+	State CameraVideoState `json:"state"`
+}
+
+// CameraVideoState unknown means that nobody has looked for some minutes
+type CameraVideoState string
 
 // Colour defines model for Colour.
 type Colour string
@@ -357,6 +435,13 @@ type PlateQuery struct {
 // PlateQueryMatch similar also finds misread plates, up to max_distance wrong characters
 type PlateQueryMatch string
 
+// Playback defines model for Playback.
+type Playback struct {
+	From    time.Time `json:"from"`
+	Reason  string    `json:"reason"`
+	Seconds int       `json:"seconds"`
+}
+
 // Priority defines model for Priority.
 type Priority string
 
@@ -365,6 +450,12 @@ type Problem struct {
 	Detail *string `json:"detail,omitempty"`
 	Status int     `json:"status"`
 	Title  string  `json:"title"`
+}
+
+// RecordedSpan defines model for RecordedSpan.
+type RecordedSpan struct {
+	EndsAt   time.Time `json:"ends_at"`
+	StartsAt time.Time `json:"starts_at"`
 }
 
 // Session defines model for Session.
@@ -450,6 +541,12 @@ type ListAuditRecordsParams struct {
 	Action *string `form:"action,omitempty" json:"action,omitempty"`
 }
 
+// ListRecordingsParams defines parameters for ListRecordings.
+type ListRecordingsParams struct {
+	From time.Time `form:"from" json:"from"`
+	To   time.Time `form:"to" json:"to"`
+}
+
 // ListWatchEntriesParams defines parameters for ListWatchEntries.
 type ListWatchEntriesParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -463,6 +560,9 @@ type ListWatchEntriesParams struct {
 
 // CloseAlertJSONRequestBody defines body for CloseAlert for application/json ContentType.
 type CloseAlertJSONRequestBody = AlertClosure
+
+// PlayRecordingJSONRequestBody defines body for PlayRecording for application/json ContentType.
+type PlayRecordingJSONRequestBody = Playback
 
 // SearchDetectionsJSONRequestBody defines body for SearchDetections for application/json ContentType.
 type SearchDetectionsJSONRequestBody = DetectionSearch
@@ -490,6 +590,9 @@ type ServerInterface interface {
 	// CloseAlert Close an alert with its outcome
 	// (POST /v1/alerts/{id}/close)
 	CloseAlert(w http.ResponseWriter, r *http.Request, id Id)
+	// GetAlertVideo The video around an alert
+	// (GET /v1/alerts/{id}/video)
+	GetAlertVideo(w http.ResponseWriter, r *http.Request, id Id)
 	// ListAuditRecords Who did what, newest first
 	// (GET /v1/audit-records)
 	ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams)
@@ -499,6 +602,12 @@ type ServerInterface interface {
 	// ListCameras The cameras the user may see
 	// (GET /v1/cameras)
 	ListCameras(w http.ResponseWriter, r *http.Request)
+	// ListRecordings When a camera was recorded
+	// (GET /v1/cameras/{id}/recordings)
+	ListRecordings(w http.ResponseWriter, r *http.Request, id Id, params ListRecordingsParams)
+	// PlayRecording Watch a part of a recording
+	// (POST /v1/cameras/{id}/recordings/playback)
+	PlayRecording(w http.ResponseWriter, r *http.Request, id Id)
 	// SearchDetections Search recorded detections, newest first
 	// (POST /v1/searches/detections)
 	SearchDetections(w http.ResponseWriter, r *http.Request)
@@ -671,6 +780,32 @@ func (siw *ServerInterfaceWrapper) CloseAlert(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// GetAlertVideo operation middleware
+func (siw *ServerInterfaceWrapper) GetAlertVideo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAlertVideo(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListAuditRecords operation middleware
 func (siw *ServerInterfaceWrapper) ListAuditRecords(w http.ResponseWriter, r *http.Request) {
 
@@ -762,6 +897,87 @@ func (siw *ServerInterfaceWrapper) ListCameras(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListCameras(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRecordings operation middleware
+func (siw *ServerInterfaceWrapper) ListRecordings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRecordingsParams
+
+	// ------------- Required query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRecordings(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PlayRecording operation middleware
+func (siw *ServerInterfaceWrapper) PlayRecording(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PlayRecording(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1064,11 +1280,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/sessions/current", wrapper.DeleteCurrentSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sessions/current", wrapper.GetCurrentUser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/cameras", wrapper.ListCameras)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/cameras/{id}/recordings", wrapper.ListRecordings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/cameras/{id}/recordings/playback", wrapper.PlayRecording)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/watch-entries", wrapper.ListWatchEntries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/watch-entries", wrapper.CreateWatchEntry)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/watch-entries/{id}", wrapper.RemoveWatchEntry)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/alerts", wrapper.ListAlerts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/alerts/{id}", wrapper.GetAlert)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/alerts/{id}/video", wrapper.GetAlertVideo)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/alerts/{id}/acknowledge", wrapper.AcknowledgeAlert)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/alerts/{id}/close", wrapper.CloseAlert)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/searches/detections", wrapper.SearchDetections)
@@ -1080,6 +1299,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type VideoVideomp4Response struct {
+	Body io.Reader
+
+	ContentLength int64
+}
 
 type ListAlertsRequestObject struct {
 	Params ListAlertsParams
@@ -1241,6 +1466,48 @@ func (response CloseAlertdefaultApplicationProblemPlusJSONResponse) VisitCloseAl
 	return err
 }
 
+type GetAlertVideoRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetAlertVideoResponseObject interface {
+	VisitGetAlertVideoResponse(w http.ResponseWriter) error
+}
+
+type GetAlertVideo200Videomp4Response struct{ VideoVideomp4Response }
+
+func (response GetAlertVideo200Videomp4Response) VisitGetAlertVideoResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "video/mp4")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetAlertVideodefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAlertVideodefaultApplicationProblemPlusJSONResponse) VisitGetAlertVideoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListAuditRecordsRequestObject struct {
 	Params ListAuditRecordsParams
 }
@@ -1350,6 +1617,91 @@ type ListCamerasdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ListCamerasdefaultApplicationProblemPlusJSONResponse) VisitListCamerasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRecordingsRequestObject struct {
+	Id     Id `json:"id"`
+	Params ListRecordingsParams
+}
+
+type ListRecordingsResponseObject interface {
+	VisitListRecordingsResponse(w http.ResponseWriter) error
+}
+
+type ListRecordings200JSONResponse struct {
+	Items []RecordedSpan `json:"items"`
+}
+
+func (response ListRecordings200JSONResponse) VisitListRecordingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRecordingsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListRecordingsdefaultApplicationProblemPlusJSONResponse) VisitListRecordingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PlayRecordingRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PlayRecordingJSONRequestBody
+}
+
+type PlayRecordingResponseObject interface {
+	VisitPlayRecordingResponse(w http.ResponseWriter) error
+}
+
+type PlayRecording200Videomp4Response struct{ VideoVideomp4Response }
+
+func (response PlayRecording200Videomp4Response) VisitPlayRecordingResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "video/mp4")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type PlayRecordingdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PlayRecordingdefaultApplicationProblemPlusJSONResponse) VisitPlayRecordingResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -1681,6 +2033,9 @@ type StrictServerInterface interface {
 	// CloseAlert Close an alert with its outcome
 	// (POST /v1/alerts/{id}/close)
 	CloseAlert(ctx context.Context, request CloseAlertRequestObject) (CloseAlertResponseObject, error)
+	// GetAlertVideo The video around an alert
+	// (GET /v1/alerts/{id}/video)
+	GetAlertVideo(ctx context.Context, request GetAlertVideoRequestObject) (GetAlertVideoResponseObject, error)
 	// ListAuditRecords Who did what, newest first
 	// (GET /v1/audit-records)
 	ListAuditRecords(ctx context.Context, request ListAuditRecordsRequestObject) (ListAuditRecordsResponseObject, error)
@@ -1690,6 +2045,12 @@ type StrictServerInterface interface {
 	// ListCameras The cameras the user may see
 	// (GET /v1/cameras)
 	ListCameras(ctx context.Context, request ListCamerasRequestObject) (ListCamerasResponseObject, error)
+	// ListRecordings When a camera was recorded
+	// (GET /v1/cameras/{id}/recordings)
+	ListRecordings(ctx context.Context, request ListRecordingsRequestObject) (ListRecordingsResponseObject, error)
+	// PlayRecording Watch a part of a recording
+	// (POST /v1/cameras/{id}/recordings/playback)
+	PlayRecording(ctx context.Context, request PlayRecordingRequestObject) (PlayRecordingResponseObject, error)
 	// SearchDetections Search recorded detections, newest first
 	// (POST /v1/searches/detections)
 	SearchDetections(ctx context.Context, request SearchDetectionsRequestObject) (SearchDetectionsResponseObject, error)
@@ -1869,6 +2230,32 @@ func (sh *strictHandler) CloseAlert(w http.ResponseWriter, r *http.Request, id I
 	}
 }
 
+// GetAlertVideo operation middleware
+func (sh *strictHandler) GetAlertVideo(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetAlertVideoRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAlertVideo(ctx, request.(GetAlertVideoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAlertVideo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAlertVideoResponseObject); ok {
+		if err := validResponse.VisitGetAlertVideoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListAuditRecords operation middleware
 func (sh *strictHandler) ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams) {
 	var request ListAuditRecordsRequestObject
@@ -1936,6 +2323,66 @@ func (sh *strictHandler) ListCameras(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListCamerasResponseObject); ok {
 		if err := validResponse.VisitListCamerasResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRecordings operation middleware
+func (sh *strictHandler) ListRecordings(w http.ResponseWriter, r *http.Request, id Id, params ListRecordingsParams) {
+	var request ListRecordingsRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListRecordings(ctx, request.(ListRecordingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRecordings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRecordingsResponseObject); ok {
+		if err := validResponse.VisitListRecordingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PlayRecording operation middleware
+func (sh *strictHandler) PlayRecording(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PlayRecordingRequestObject
+
+	request.Id = id
+
+	var body PlayRecordingJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PlayRecording(ctx, request.(PlayRecordingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PlayRecording")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PlayRecordingResponseObject); ok {
+		if err := validResponse.VisitPlayRecordingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -2172,55 +2619,65 @@ func (sh *strictHandler) RemoveWatchEntry(w http.ResponseWriter, r *http.Request
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"1Btpb9y49a8QbIECreKxs5stOl+K1Hs0QLBJkz0+ZIMBLb0ZcS2RWpKasWDMfy/4SEnUiJrDHiebb9bo",
-	"6fHdJ31PU1lWUoAwms7vacUUK8GAwqfrWmmp7F8Z6FTxynAp6JwKuDOLFF8SuSQmB1IpWHNZa1KxFdCE",
-	"cgv3Rw2qoQkVrAQ6p+4LmlCd5lAyi7dkd69BrExO588vLxNqmspCaqO4WNHtNqGvMguH6Cpm8h4bz2hC",
-	"FfxRcwUZnRtVQ4h5KVXJDJ3TukbIMebXvOSmQ75Da4EvQ4QZLFldGDp/cZlYunlZl57qkgv3dNWdw4WB",
-	"FSi6tScp0JUUGlCob5W8KaC0f6ZSGBBIA6uqgqfMCnhWOYh//K6ttO8DGv6qYEnn9C+zXmsz91bPWrx4",
-	"4lBfP+VArKRAG7JhmihY1hoyIhVZMl5AhvLwiOw5LwtQSFalZAXKcEc6S2+F3BSQrSBbMDMQc8YMPDO8",
-	"hLGsk+GHN439cASTshLUQS6vEeodLPGTQuoTKfGfTNCw5EqbhQYQJyHl2REWl9CCPQR5yUyaj32wkPKW",
-	"FfwWSAlMaOeEBTOgScaXS1BEiqIhXJA0Z4qlBpQFYoYoYJl9SKWwZkATCsIa7wcKdyw1NOlx048RgoQ0",
-	"EJWerE0qSzikQjSuNx52m1CkemGpimJ1rzdWCjABobhU3DSHPcTDoUsy711Dsf6aN70oCdekPTgiCM1X",
-	"ueFipcdo/is3pGSiIVarVu5cE2fgRLNNcMIm5wXgM7NiQfeUFQg6jiQJ1YaZWh8l3/cOdJvQNSjNY6z+",
-	"oORGkw03OYE1qMYailhB5ORtGGg/uMjbou2oCvTQGu2u8ga67nTQuX4o0V1f3PGe3i7lze+QGsso8n1d",
-	"SF0rtEGWZdyyyoq3QRRbskJDshPYWpMO0tHVZSQfPdDGd+TX4phk4k1/SOua1lm5KlGIyMKiFbGQC5ai",
-	"SmPOGhpDgE7Ahg7DMm1jYxxNnXHzDlKpslhaMN7AIoHfSBV/c0IIzMAwXuhppbrkPxKm/yt2fO//kVel",
-	"NLDgVfSthj8GhHNhvvn6sM/Yz5DpViYJHWktsAIr7l9A8aWvCcZCv1Hytssk43SP3kMUasyF/UyCJkIa",
-	"suQGA06aM2697yAr6C1tzRIRlz1DHyWUhK5ZwcMofiNlAUyM5OXgeuwxKV13FcNQNCsl67jyjkzUrga8",
-	"j9SMozCIoIk/cppIW7CM6HwiaqJUyELWKowAm5wbS/lNwdJb5AAajMDFGhQKPsO3tWMPMCU1UBTSRo4b",
-	"JTfxgHOtIANhONvnr9EgXMgVF+MojOV19xw5sWJab3xg2u0n9n66I0F3foAvJshvwUAa98iHFLCdWvZ+",
-	"4qCOt1/Msoewfi9rkb1FSAxrJ5alWrBK59IsbiFeS68h52kBi7Rg+mDN8osDvkbYqGn3NcKeEqDTzntg",
-	"Ks1PNEB3xIK7YMYNlPoocZfs7pUDfuFtzj/2JseUYk2v8eEBx+l+P9quUz/QUSd0qWR5vJqLtkl+YPt7",
-	"pDGiHf4PW/BBcg64ebHrzzHmjDyetYGBwvEqGdrqXsXsGDKKHonseIxZceCZ4yBj68AMRAoDRpeFxNrC",
-	"4xJ1eeOkn3FtmIceVgnXO22h7xotjUF/otGRICNLqXr8gXoN3JnD2QmhkpD6GOM/wuZXW9V+J4xqTnRe",
-	"uKu4An1SDOtMc+A0Ayt7npy73zzNpHfk6CgOWqeOlpg8A686TZgTMwfNS14wRVihJVlykWlScm27OT96",
-	"SEhdESNJye4WreWRjZJiFUwhIgOHihkDStCkPSJaWoRYByHpKoxIh+JRa7BD1l46DhKciUlFUALkt5ay",
-	"3yhhbcduG+a/I5Bt8Hu+CBMZ+Te+kAJoEmr6+Ym1iPcXp4eoagMb7Jo6a/QFTWjOV3lUgsHscahw12HF",
-	"G56ueYzIkpviiNrUgXWoYvy8B62jVdVD/NrY1ijKTK3hYLn1s470bw5lEpLjsUW5cVbsM0VU3H0VuY+W",
-	"vtzEAa1UsUAuNRdAvOdw0yTkCq3QRnHNSiAVT02tgCYHE8YO1+7EJKD3MLd/2tKrY2JxZBn92ErpeVgp",
-	"XR2ulD5F2bOj4IFMkmMLlJ+9F0V1iK3wUI1jendU07V+I8gKVMkxNJyIUsliMECzlDI/eBGsaDRud+oK",
-	"1Jq7rRSzQxcZSz0TjSIeMSQx2ZFCTHqD+jGgMGUKSVrb6SqzBxhVY29+g+PVUhqp0sYGlFhsH1ZO4wnd",
-	"GmJjl4SmCpg5dYviv5lYozwkZp/a2p65KotOAdcniqX9JiqWWFM7Xc4lrc4Gwh5oa2xb2MentUXw3nLr",
-	"lK/71IoyQP0DUxAU9LkxldsccrGUkfKoAGV0Ei4urLkVXBsse3yboF31413NVUTe23SCTxYBOhop5Aqh",
-	"vdvpC2LDiiYawK2uLKjzJt1umZ1X2T8bwhQQpjVfCciIkRfkO6XwTAXk3ffX5F9fv/gn8YNLksm0Lq0Z",
-	"XPyGjuXqFvrGU0pevn0V7DTm9Ori8uISR8gVCFZxOqdfXVxefOVq1RzlOltfzXBpg08rQENxvHMp7N6a",
-	"vubaONHRZLBb/xC30R5k5rbT2+QgoF/SW8jYIrvbzhy3RR4sj7Yfd3bXzy8v9+ytx/vqnXlnG7yParOR",
-	"klhkD24fHOFmeFTEVUZL8jcC3OWFbdKn8DiJnUyCpbuN3GXJVNN5S99K1xrU39oFoE6IgA1o42b0NKGG",
-	"raxJUG9MHy2y3rhm2ihgthAZ/nzPs+2k4f0Azu5ONrtXGX201o/QavyOAmtV/kj5vxEtroPCtVKcBXsw",
-	"tFqpIyJ92QN9qaK1+2whN4FNnkHYP7FbIMza9Ekyx2XjtLTtHvexcsYLL/+RWXNeEbcr5u0w1hhVw/Zz",
-	"qPfarW0fr0lERJhoryLYQQc3mrT76j2KtTn8WbAJnM6G/SL50+TE3TFPW7zHcmW7mY3eT7uK3k+7n0Lk",
-	"70bEMH0TQfRZM22vky8z3/6aS5LxjGxyZqazq+VywmRn651de9R+cSHfoLReyxV9Sl8f7f8nb/XpujBt",
-	"eZzmkN6eIxBYPG4rIKQv1/1VAns/yd0TwuuDvuOZFrOvefbGhGsP8xldwJEwtv4HW/d7qQxk5KZxPQv2",
-	"PhgczpBwg76ozeSkZA3REMZoD9Krou3RZt3QR4f5d2xc7gMk3aYB16Rif7VR3BgQdtQ/bOhuYCkVEGsv",
-	"tdAXNNlRtxsOftsT8DR5encP/ASp+jHWNpjqfnnh1gnVRwTISG9Pk8G3tb2INfq59TO/jtXTNaE7dzht",
-	"fioLis60/2RmNKTxjMELI4wtBrVxizA4R6PwPRcZabXssou9aEzwErMNI1KAva/MeoNKSCnthAlBjrGp",
-	"flI80Vbg+KxdNj2N6YQ3oI6ymKvzWa1nLJaQ3KCMi4dr0o8W6fzDx0E44CtBuBhoxuthpJlZWivl2cyg",
-	"AANjHX2Lv187wFBVA6F9PZWzEJ7kTBMQ2Vn6ImRQ1ibOYTI5gfEs4LbkCYtFv6+MejFuKM9TcrhJ6zMu",
-	"EGni2kOTA1ck2IBgteBvuvsdyD67wCnyMxBGtXc3p4rEbr3B4XM0jtZzcVztabWBailVCnagkhBcapJl",
-	"XxGjHNweJLOBTU+3nG7K3+t6dDP2c/aGwVbpy2wN3b8edPdTJuqTbpuBDr0vdwQCeZr0MbwE9YkTyO7J",
-	"Q728am3e+j4XREMqRabPpSa3DiLtUiymm1jY6CbhfUIZB0IL2xBtWIOua8uNnGsjVdMFMvxfnW5JhV3V",
-	"JpedQ3Mzbmfe4buBSZxjJhzJbT9KUkixAtUFnnMkNiMrt8jjYnWM9IdVQLBa/PDRsqFBrVvGa1XQOZ0h",
-	"ex7XfbeTavPANul+a9vV4Kf+6OBHP3oMfunqwBAKpxDbj9v/DwA=",
+	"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",
+	"IS/4KrjEBt92DAVf+lZN8E2bHYarsGq7/bj97wA=",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

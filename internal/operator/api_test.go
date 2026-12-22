@@ -108,12 +108,11 @@ func (i *installation) serve() {
 	i.url = server.URL
 }
 
-// call also checks that the answer keeps the contract.
-func (i *installation) call(token, method, path string, body any) (int, map[string]any) {
+// send returns the answer, and an error when it broke off.
+func (i *installation) send(token, method, path string, body any) (status int, header http.Header, answer []byte, err error) {
 	i.t.Helper()
 	var data []byte
 	if body != nil {
-		var err error
 		data, err = json.Marshal(body)
 		require.NoError(i.t, err)
 	}
@@ -128,23 +127,29 @@ func (i *installation) call(token, method, path string, body any) (int, map[stri
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(i.t, err)
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(resp.Body)
-	require.NoError(i.t, err)
 	assert.Equal(i.t, "no-store", resp.Header.Get("Cache-Control"), "%s %s", method, path)
+	answer, err = io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, answer, err
+}
 
+// call also checks that the answer keeps the contract.
+func (i *installation) call(token, method, path string, body any) (int, map[string]any) {
+	i.t.Helper()
+	status, header, answer, err := i.send(token, method, path, body)
+	require.NoError(i.t, err)
 	contractReq := httptest.NewRequestWithContext(i.t.Context(), method, path, nil)
 	route, params, err := i.router.FindRoute(contractReq)
 	require.NoError(i.t, err)
 	assert.NoError(i.t, openapi3filter.ValidateResponse(i.t.Context(), &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: contractReq, PathParams: params, Route: route},
-		Status:                 resp.StatusCode, Header: resp.Header, Body: io.NopCloser(bytes.NewReader(answer)),
+		Status:                 status, Header: header, Body: io.NopCloser(bytes.NewReader(answer)),
 	}), "%s %s answered outside the contract: %s", method, path, answer)
 
 	var decoded map[string]any
-	if len(answer) > 0 {
+	if len(answer) > 0 && header.Get("Content-Type") != "video/mp4" {
 		require.NoError(i.t, json.Unmarshal(answer, &decoded), "%s", answer)
 	}
-	return resp.StatusCode, decoded
+	return status, decoded
 }
 
 func (i *installation) signIn(login string) string {
@@ -209,7 +214,9 @@ func lastDay(changes object) object {
 func TestRoles(t *testing.T) {
 	i := install(t)
 	i.raiseAlert(i.signIn("supervisor"), "AA1234BB", i.north)
-	id := uuid.NewString()
+	server := i.withRecordings()
+	i.connect("north 1")
+	id, recordings := uuid.NewString(), "/v1/cameras/"+i.north.String()+"/recordings"
 	requests := []struct {
 		method, path string
 		body         any
@@ -217,11 +224,14 @@ func TestRoles(t *testing.T) {
 	}{
 		{"GET", "/v1/sessions/current", nil, "operator analyst supervisor auditor"},
 		{"GET", "/v1/cameras", nil, "operator analyst supervisor"},
+		{"GET", recordings + "?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z", nil, "analyst supervisor"},
+		{"POST", recordings + "/playback", playback(server.from), "analyst supervisor"},
 		{"GET", "/v1/watch-entries", nil, "analyst supervisor"},
 		{"POST", "/v1/watch-entries", object{"plate": "KA0001AA", "reason": "stolen, case 18-2026", "priority": "normal"}, "supervisor"},
 		{"DELETE", "/v1/watch-entries/" + id, nil, "supervisor"},
 		{"GET", "/v1/alerts", nil, "operator analyst supervisor"},
 		{"GET", "/v1/alerts/" + id, nil, "operator analyst supervisor"},
+		{"GET", "/v1/alerts/" + id + "/video", nil, "operator analyst supervisor"},
 		{"POST", "/v1/alerts/" + id + "/acknowledge", nil, "operator analyst supervisor"},
 		{"POST", "/v1/alerts/" + id + "/close", object{"outcome": "no_action"}, "operator analyst supervisor"},
 		{"POST", "/v1/searches/detections", lastDay(nil), "analyst supervisor"},
@@ -248,25 +258,34 @@ func TestRoles(t *testing.T) {
 		}
 	}
 	_, log := i.call(tokens["auditor"], "GET", "/v1/audit-records?action=access.denied&actor=operator", nil)
-	assert.Len(t, items(log), 7, "refused requests are recorded")
+	assert.Len(t, items(log), 9, "refused requests are recorded")
 }
 
 func TestAnotherGroupsCamerasDoNotExist(t *testing.T) {
 	i := install(t)
 	supervisor, petro := i.signIn("supervisor"), i.signIn("petro")
-	i.raiseAlert(supervisor, "AA1234BB", i.north)
+	server := i.withRecordings()
+	id, _ := i.storeVideo()
 	car := i.seen(i.north, time.Hour, "AA1234BB", vector(1))
-	_, list := i.call(supervisor, "GET", "/v1/alerts", nil)
-	require.Len(t, items(list), 1)
-	id := items(list)[0]["id"].(string)
 
-	_, list = i.call(petro, "GET", "/v1/alerts", nil)
+	_, list := i.call(petro, "GET", "/v1/alerts", nil)
 	assert.Empty(t, items(list))
+	_, list = i.call(petro, "GET", "/v1/cameras", nil)
+	require.Len(t, items(list), 1)
+	assert.Equal(t, "south 1", items(list)[0]["name"])
+	recordings := "/v1/cameras/" + i.north.String() + "/recordings"
+	status, _ := i.call(petro, "GET", recordings+"?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z", nil)
+	assert.Equal(t, http.StatusNotFound, status)
+	status, _ = i.call(petro, "POST", recordings+"/playback", playback(server.from))
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Empty(t, server.asked)
+	status, _ = i.call(petro, "GET", "/v1/alerts/"+id+"/video", nil)
+	assert.Equal(t, http.StatusNotFound, status)
 	for _, r := range [][2]string{{"GET", ""}, {"POST", "/acknowledge"}} {
 		status, _ := i.call(petro, r[0], "/v1/alerts/"+id+r[1], nil)
 		assert.Equal(t, http.StatusNotFound, status, r)
 	}
-	status, _ := i.call(petro, "POST", "/v1/alerts/"+id+"/close", object{"outcome": "no_action"})
+	status, _ = i.call(petro, "POST", "/v1/alerts/"+id+"/close", object{"outcome": "no_action"})
 	assert.Equal(t, http.StatusNotFound, status)
 
 	status, found := i.call(petro, "POST", "/v1/searches/detections", lastDay(nil))

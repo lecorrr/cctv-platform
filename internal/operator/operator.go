@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -28,11 +29,13 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/audit"
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
 	"github.com/lecorrr/cctv-platform/internal/gen/operatorapi"
+	"github.com/lecorrr/cctv-platform/internal/mediamtx"
 	"github.com/lecorrr/cctv-platform/internal/plate"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/qdrant"
 	"github.com/lecorrr/cctv-platform/internal/search"
 	"github.com/lecorrr/cctv-platform/internal/service"
+	"github.com/lecorrr/cctv-platform/internal/videofiles"
 )
 
 const maxBody = 1 << 20
@@ -51,8 +54,11 @@ type Dependencies struct {
 	Store   *postgres.Store
 	Events  *clickhouse.Store
 	Vectors *qdrant.Index
-	NATS    *nats.Conn
-	Stream  jetstream.JetStream
+	// The videos of alerts, and the recordings that they are cut from.
+	Videos     *videofiles.Dir
+	Recordings *mediamtx.Recordings
+	NATS       *nats.Conn
+	Stream     jetstream.JetStream
 	// Called after a change was committed with a message in the outbox.
 	Announce func()
 	// Addresses whose X-Forwarded-For header is believed.
@@ -71,11 +77,14 @@ var openOperations = map[string]bool{"DeleteCurrentSession": true, "GetCurrentUs
 
 var permissions = map[string]access.Permission{
 	"ListCameras":           access.ReadCameras,
+	"ListRecordings":        access.PlayRecordings,
+	"PlayRecording":         access.PlayRecordings,
 	"ListWatchEntries":      access.ReadWatchlist,
 	"CreateWatchEntry":      access.EditWatchlist,
 	"RemoveWatchEntry":      access.EditWatchlist,
 	"ListAlerts":            access.ReadAlerts,
 	"GetAlert":              access.ReadAlerts,
+	"GetAlertVideo":         access.ReadAlerts,
 	"StreamAlerts":          access.ReadAlerts,
 	"AcknowledgeAlert":      access.HandleAlerts,
 	"CloseAlert":            access.HandleAlerts,
@@ -204,13 +213,20 @@ func (s *server) allow(ctx context.Context, operation string) error {
 }
 
 func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	if rec, ok := w.(*recorder); ok && rec.started {
+		// A video broke off. Cutting the connection tells the client, which text at the end of the video would not.
+		if r.Context().Err() == nil {
+			s.Log.Error("an answer broke off", "method", r.Method, "path", r.URL.Path, "error", err)
+		}
+		panic(http.ErrAbortHandler)
+	}
 	status, detail := http.StatusInternalServerError, ""
 	switch {
 	case errors.Is(err, errNoSession), errors.Is(err, errBadCredentials):
 		status, detail = http.StatusUnauthorized, err.Error()
 	case errors.Is(err, errForbidden):
 		status, detail = http.StatusForbidden, err.Error()
-	case errors.Is(err, postgres.ErrNotFound), errors.Is(err, qdrant.ErrNotFound):
+	case errors.Is(err, postgres.ErrNotFound), errors.Is(err, qdrant.ErrNotFound), errors.Is(err, errNoVideo):
 		status, detail = http.StatusNotFound, err.Error()
 	case errors.Is(err, postgres.ErrConflict):
 		status, detail = http.StatusConflict, err.Error()
@@ -218,6 +234,8 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		status, detail = http.StatusBadRequest, err.Error()
 	case r.Context().Err() != nil:
 		return // the client has left
+	case errors.Is(err, mediamtx.ErrUnavailable):
+		status, detail = http.StatusServiceUnavailable, "the recordings are not available, try again later"
 	case isOutage(err):
 		status, detail = http.StatusServiceUnavailable, "a database is not available, try again later"
 	}
@@ -229,6 +247,9 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 
 // isOutage tells a database that is away from a mistake in this program.
 func isOutage(err error) bool {
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		return false // a file, not a database, though every error of the system passes for a net.Error too
+	}
 	if _, ok := errors.AsType[net.Error](err); ok {
 		return true // cannot be reached, its name does not resolve, or it did not answer in time
 	}
@@ -243,11 +264,12 @@ func isOutage(err error) bool {
 type recorder struct {
 	http.ResponseWriter
 	status    int
+	started   bool
 	operation string
 }
 
 func (r *recorder) WriteHeader(status int) {
-	r.status = status
+	r.status, r.started = status, true
 	r.ResponseWriter.WriteHeader(status)
 }
 

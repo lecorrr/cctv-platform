@@ -12,7 +12,9 @@ const (
 	ReadWatchlist Permission = "watchlist.read"
 	EditWatchlist Permission = "watchlist.edit"
 	RunSearches   Permission = "searches.run"
-	ReadAudit     Permission = "audit.read"
+	// PlayRecordings is for any moment. The video of an alert comes with the alert.
+	PlayRecordings Permission = "recordings.play"
+	ReadAudit      Permission = "audit.read"
 )
 
 type Role string
@@ -27,8 +29,8 @@ const (
 // The auditor checks the others, so no other role reads the audit log and the auditor sees no events.
 var permissions = map[Role][]Permission{
 	Operator:   {ReadCameras, ReadAlerts, HandleAlerts},
-	Analyst:    {ReadCameras, ReadAlerts, HandleAlerts, ReadWatchlist, RunSearches},
-	Supervisor: {ReadCameras, ReadAlerts, HandleAlerts, ReadWatchlist, EditWatchlist, RunSearches},
+	Analyst:    {ReadCameras, ReadAlerts, HandleAlerts, ReadWatchlist, RunSearches, PlayRecordings},
+	Supervisor: {ReadCameras, ReadAlerts, HandleAlerts, ReadWatchlist, EditWatchlist, RunSearches, PlayRecordings},
 	Auditor:    {ReadAudit},
 }
 

@@ -9,11 +9,13 @@ import (
 
 	"github.com/lecorrr/cctv-platform/internal/bus"
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
+	"github.com/lecorrr/cctv-platform/internal/mediamtx"
 	"github.com/lecorrr/cctv-platform/internal/operator"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/qdrant"
 	"github.com/lecorrr/cctv-platform/internal/relay"
 	"github.com/lecorrr/cctv-platform/internal/service"
+	"github.com/lecorrr/cctv-platform/internal/videofiles"
 )
 
 type config struct {
@@ -22,6 +24,9 @@ type config struct {
 	NATS        bus.Config
 	ClickHouse  clickhouse.Config
 	Qdrant      qdrant.Config
+	Media       mediamtx.Access
+	PlaybackURL string `env:"MEDIA_PLAYBACK_URL,required"`
+	VideoFolder string `env:"VIDEO_FOLDER,required"`
 	// Networks of the reverse proxies in front of the API.
 	TrustedProxies []netip.Prefix `env:"TRUSTED_PROXIES"`
 }
@@ -41,6 +46,10 @@ func setup(s *service.Service, cfg config) error {
 	if err != nil {
 		return err
 	}
+	videos, err := videofiles.Open(cfg.VideoFolder)
+	if err != nil {
+		return err
+	}
 	nc, err := bus.Connect(cfg.NATS, s.Log)
 	if err != nil {
 		return err
@@ -52,6 +61,7 @@ func setup(s *service.Service, cfg config) error {
 	outbox := relay.New(store, js, s.Log)
 	deps := operator.Dependencies{
 		Store: store, Events: events, Vectors: vectors, NATS: nc, Stream: js, Announce: outbox.Wake,
+		Videos: videos, Recordings: mediamtx.NewRecordings(cfg.PlaybackURL, cfg.Media),
 		TrustedProxies: cfg.TrustedProxies, Log: s.Log,
 	}
 	handler, err := operator.Handler(deps)

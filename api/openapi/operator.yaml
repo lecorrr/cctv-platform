@@ -1,9 +1,10 @@
 openapi: 3.0.3
 info:
   title: Operator API
-  version: 1.0.0
+  version: 1.1.0
   description: >
-    Alerts, the plate watchlist and searches for operators and analysts, and the audit log for auditors.
+    Alerts with their video, the plate watchlist, searches and recordings for operators and analysts, and the
+    audit log for auditors.
     Users see only the cameras of the groups they are assigned to. Errors are RFC 9457 problem documents.
 servers:
   - url: /
@@ -12,6 +13,7 @@ security:
 tags:
   - name: sessions
   - name: cameras
+  - name: recordings
   - name: watchlist
   - name: alerts
   - name: searches
@@ -79,6 +81,61 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/Camera"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/cameras/{id}/recordings:
+    get:
+      tags: [recordings]
+      operationId: listRecordings
+      summary: When a camera was recorded
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Oldest first. Between two of them the camera sent nothing.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RecordedSpan"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/cameras/{id}/recordings/playback:
+    post:
+      tags: [recordings]
+      operationId: playRecording
+      summary: Watch a part of a recording
+      description: >
+        The request and its reason are written to the audit log before the video is sent. The video ends where
+        the camera dropped out; the list of recordings shows where it goes on.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Playback"
+      responses:
+        "200":
+          $ref: "#/components/responses/Video"
         default:
           $ref: "#/components/responses/Problem"
   /v1/watch-entries:
@@ -179,7 +236,8 @@ paths:
       summary: Alerts as they change, as server-sent events
       description: >
         Each event is named "alert", carries an Alert as JSON and has an id. A client that reconnects
-        with Last-Event-ID gets what it missed.
+        with Last-Event-ID gets what it missed. An alert comes again when its video is stored or
+        found to be missing.
       parameters:
         - name: Last-Event-ID
           in: header
@@ -208,6 +266,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Alert"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/alerts/{id}/video:
+    get:
+      tags: [alerts]
+      operationId: getAlertVideo
+      summary: The video around an alert
+      description: >
+        From ten seconds before the first sighting to twenty seconds after it. Each request is written to
+        the audit log.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          $ref: "#/components/responses/Video"
         default:
           $ref: "#/components/responses/Problem"
   /v1/alerts/{id}/acknowledge:
@@ -382,6 +455,13 @@ components:
         type: string
         maxLength: 200
   responses:
+    Video:
+      description: The video as MP4
+      content:
+        video/mp4:
+          schema:
+            type: string
+            format: binary
     Problem:
       description: The request was refused or failed
       content:
@@ -460,6 +540,46 @@ components:
           type: string
         group:
           type: string
+        video:
+          $ref: "#/components/schemas/CameraVideo"
+    CameraVideo:
+      type: object
+      description: Absent for a camera that only reports detections
+      required: [state, since]
+      properties:
+        state:
+          type: string
+          enum: [recording, offline, unknown]
+          description: unknown means that nobody has looked for some minutes
+        since:
+          type: string
+          format: date-time
+    RecordedSpan:
+      type: object
+      required: [starts_at, ends_at]
+      properties:
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+    Playback:
+      type: object
+      required: [from, seconds, reason]
+      additionalProperties: false
+      properties:
+        from:
+          type: string
+          format: date-time
+        seconds:
+          type: integer
+          minimum: 1
+          maximum: 600
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
     Priority:
       type: string
       enum: [normal, high]
@@ -575,6 +695,30 @@ components:
           $ref: "#/components/schemas/AlertOutcome"
         note:
           type: string
+        video:
+          $ref: "#/components/schemas/AlertVideo"
+    AlertVideo:
+      type: object
+      description: Absent when the camera has no video
+      required: [state, starts_at, ends_at]
+      properties:
+        state:
+          type: string
+          enum: [pending, stored, missing]
+          description: missing means that the camera was not recorded at that time
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        size:
+          type: integer
+          format: int64
+          description: In bytes, once it is stored
+        sha256:
+          type: string
+          description: In hexadecimal, once it is stored
     VehicleClass:
       type: string
       enum: [car, suv, van, truck, bus, motorcycle]

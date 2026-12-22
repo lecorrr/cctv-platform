@@ -2,6 +2,7 @@ package operator
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,27 +12,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/lecorrr/cctv-platform/internal/alert"
 	"github.com/lecorrr/cctv-platform/internal/bus"
-	"github.com/lecorrr/cctv-platform/internal/gen/eventsv1"
 	"github.com/lecorrr/cctv-platform/internal/gen/operatorapi"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/search"
 )
-
-func (s *server) ListCameras(ctx context.Context, _ operatorapi.ListCamerasRequestObject) (operatorapi.ListCamerasResponseObject, error) {
-	cameras, err := s.Store.VisibleCameras(ctx, callerFrom(ctx).user.ID)
-	if err != nil {
-		return nil, err
-	}
-	items := make([]operatorapi.Camera, len(cameras))
-	for i, c := range cameras {
-		items[i] = operatorapi.Camera{Id: c.ID, Name: c.Name, Group: c.Group}
-	}
-	return operatorapi.ListCameras200JSONResponse{Items: items}, nil
-}
 
 func (s *server) ListAlerts(ctx context.Context, req operatorapi.ListAlertsRequestObject) (operatorapi.ListAlertsResponseObject, error) {
 	before, err := parseIDCursor(req.Params.Cursor)
@@ -99,6 +86,12 @@ func describeAlert(a alert.Alert) operatorapi.Alert {
 	}
 	if a.Note != "" {
 		out.Note = &a.Note
+	}
+	if a.VideoState != nil {
+		out.Video = &operatorapi.AlertVideo{State: operatorapi.AlertVideoState(*a.VideoState), StartsAt: a.VideoFrom.UTC(), EndsAt: a.VideoTo.UTC(), Size: a.VideoSize}
+		if a.VideoSHA256 != nil {
+			out.Video.Sha256 = new(hex.EncodeToString(a.VideoSHA256))
+		}
 	}
 	return out
 }
@@ -189,13 +182,9 @@ func (s *server) streamHandler() http.Handler {
 
 // alertEvent returns nothing for an alert from a camera that the user may not see.
 func (s *server) alertEvent(ctx context.Context, user postgres.User, msg jetstream.Msg) (string, error) {
-	var changed eventsv1.AlertChanged
-	if err := proto.Unmarshal(msg.Data(), &changed); err != nil {
-		return "", fmt.Errorf("decode alert: %w", err)
-	}
-	id, err := uuid.Parse(changed.GetAlertId())
+	id, err := alert.ChangedID(msg.Subject(), msg.Data())
 	if err != nil {
-		return "", fmt.Errorf("decode alert: %w", err)
+		return "", err
 	}
 	a, err := s.Store.Alert(ctx, user.ID, id)
 	if errors.Is(err, postgres.ErrNotFound) {

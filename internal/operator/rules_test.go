@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 
@@ -98,7 +99,10 @@ func TestIsOutage(t *testing.T) {
 	} {
 		assert.True(t, isOutage(fmt.Errorf("search: %w", err)), name)
 	}
-	for name, err := range map[string]error{"a broken rule": &pgconn.PgError{Code: "23505"}, "a wrong query": &pgconn.PgError{Code: "42601"}, "anything else": errors.New("nil pointer")} {
+	_, missing := os.Open(t.TempDir() + "/x.mp4")
+	for name, err := range map[string]error{
+		"a broken rule": &pgconn.PgError{Code: "23505"}, "a wrong query": &pgconn.PgError{Code: "42601"}, "a missing file": missing, "anything else": errors.New("nil pointer"),
+	} {
 		assert.False(t, isOutage(fmt.Errorf("search: %w", err)), name)
 	}
 }
