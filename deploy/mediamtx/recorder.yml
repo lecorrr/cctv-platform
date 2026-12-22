@@ -1,0 +1,46 @@
+# MediaMTX receives the video of the cameras and records it. The recorder service tells it over the control API which
+# cameras there are; they are not listed here. Everything else that the server can do is off.
+
+logLevel: info
+
+api: yes
+apiAddress: :9997
+playback: yes
+playbackAddress: :9996
+metrics: yes
+metricsAddress: :9998
+
+rtsp: no
+rtmp: no
+hls: no
+webrtc: no
+srt: no
+moq: no
+
+# The passwords come from the environment: MTX_AUTHINTERNALUSERS_0_PASS and so on.
+authInternalUsers:
+  - user: recorder
+    permissions:
+      - action: api
+      - action: playback
+  - user: api
+    permissions:
+      - action: playback
+  # For Prometheus, which reaches this port only inside the network of the services.
+  - user: any
+    permissions:
+      - action: metrics
+
+pathDefaults:
+  # UDP loses packets, and a recording with holes is worth less than one that is late.
+  rtspTransport: tcp
+  record: yes
+  recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z
+  recordFormat: fmp4
+  # What a power cut can cost.
+  recordPartDuration: 1s
+  recordSegmentDuration: 10m
+  # Set by MTX_PATHDEFAULTS_RECORDDELETEAFTER from RECORDINGS_MAX_AGE.
+  recordDeleteAfter: 72h
+
+paths: {}

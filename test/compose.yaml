@@ -1,4 +1,4 @@
-# Databases for the integration tests and the benchmark. NATS runs inside the tests.
+# Databases and a recording server for the integration tests, and for the benchmark. NATS runs inside the tests.
 name: cctv-platform-test
 
 services:
@@ -37,3 +37,24 @@ services:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6334"]
       interval: 2s
       retries: 40
+
+  # The configuration that is deployed, and in the same server a camera that always sends a test picture.
+  mediamtx:
+    image: bluenviron/mediamtx:1.22.1-ffmpeg
+    environment:
+      MTX_AUTHINTERNALUSERS_0_PASS: test
+      MTX_AUTHINTERNALUSERS_1_PASS: test
+      MTX_AUTHINTERNALUSERS_3_USER: camera
+      MTX_AUTHINTERNALUSERS_3_PASS: test
+      MTX_AUTHINTERNALUSERS_3_PERMISSIONS_0_ACTION: publish
+      MTX_AUTHINTERNALUSERS_3_PERMISSIONS_1_ACTION: read
+      MTX_RTSP: "yes"
+      MTX_RTSPTRANSPORTS: tcp
+      MTX_PATHS_CAMERA_RECORD: "no"
+      MTX_PATHS_CAMERA_RUNONINIT: >-
+        ffmpeg -loglevel error -re -f lavfi -i testsrc2=size=320x240:rate=10 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 20
+        -f rtsp -rtsp_transport tcp rtsp://camera:test@127.0.0.1:8554/camera
+      MTX_PATHS_CAMERA_RUNONINITRESTART: "yes"
+    volumes: ["../deploy/mediamtx/recorder.yml:/mediamtx.yml:ro"]
+    tmpfs: /recordings
+    ports: ["127.0.0.1:19997:9997", "127.0.0.1:19996:9996"]
