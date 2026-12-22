@@ -35,7 +35,7 @@ linters:
         # The rules of the domain are tested without a database and without a network, see ARCHITECTURE.md.
         core:
           files:
-            - "**/internal/{access,alert,audit,detection,plate,sealed,search,video,watchlist}/*.go"
+            - "**/internal/{access,alert,audit,detection,licence,plate,sealed,search,video,watchlist}/*.go"
           deny:
             - pkg: github.com/lecorrr/cctv-platform/internal/bus
               desc: the core does not know how messages travel
