@@ -3,24 +3,35 @@ BUF := npx --yes @bufbuild/buf@1.76.0
 GOLANGCI := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 CODEGEN := go tool -modfile=tools/go.mod oapi-codegen
 RUN := docker compose --progress quiet run --rm
+VENDOR := docker run --rm --interactive --network none --user "$$(id -u):$$(id -g)" --volume "$(CURDIR)/.vendor:/vendor" --workdir /vendor cctv-platform-vendor
 OURS := label=com.docker.compose.project=cctv-platform
 TEST_COMPOSE := docker compose --file test/compose.yaml
 
 PLATE ?=
 MATCH ?= similar
 REASON ?= demo search from the terminal
+CUSTOMER ?= Demo site
+CAMERAS ?= 50
+UNTIL ?= $(shell date -d '+1 year' +%F)
+FEATURES ?= appearance-search,video
 AGAINST ?= main
 
 .PHONY: help
 help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-.PHONY: secrets image up demo alerts cameras discover video search audit smoke drill status logs ps down destroy
+.PHONY: secrets image up demo alerts cameras discover video search audit licence smoke drill status logs ps down destroy
 secrets: ## create .env with random passwords, or add what an update needs
 	@deploy/secrets.sh
 
-image: secrets ## build the image and select it in .env
-	docker build --build-arg VERSION=$(VERSION) --tag cctv-platform:$(VERSION) .
+# There is no vendor yet, so this machine becomes one. Only the public part of the key goes into the image.
+.vendor/licence.pub:
+	docker build --target vendor --tag cctv-platform-vendor .
+	mkdir -p -m 700 .vendor
+	$(VENDOR) licensor new-key
+
+image: secrets .vendor/licence.pub ## build the image and select it in .env
+	docker build --build-arg VERSION=$(VERSION) --build-arg VENDOR_KEYS="$$(cat .vendor/licence.pub)" --tag cctv-platform:$(VERSION) .
 	@sed -i '/^VERSION=/d' .env && echo 'VERSION=$(VERSION)' >> .env
 
 up: image ## build and start the platform
@@ -48,6 +59,14 @@ search: ## search detections: PLATE=AA1234BB MATCH=exact|pattern|similar
 
 audit: ## show and verify the audit log
 	@$(RUN) opcli audit
+
+licence: ## be the vendor and the site: ask for a licence, sign it, install it (CAMERAS=50 UNTIL=2027-12-31 FEATURES=video)
+	docker build --quiet --target vendor --tag cctv-platform-vendor .
+	@$(RUN) --no-TTY ctl licence request < /dev/null > .vendor/request.json
+	@$(VENDOR) licensor issue -customer '$(CUSTOMER)' -cameras '$(CAMERAS)' -until '$(UNTIL)' -features '$(FEATURES)' \
+		< .vendor/request.json > .vendor/licence.txt
+	@cat .vendor/licence.txt
+	@$(RUN) --no-TTY ctl licence install < .vendor/licence.txt
 
 smoke: ## check the running demo: an alert, a search, a video, the audit log
 	@deploy/smoke.sh

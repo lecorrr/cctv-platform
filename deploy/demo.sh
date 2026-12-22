@@ -19,6 +19,7 @@ The simulator reports 20 vehicles a second from 12 cameras, and four of them hav
   LOGIN=andrii make alerts             the same as an operator who has the Bridge cameras only
   make video                           the video of the newest alert, saved to alert.mp4
   make cameras                         the cameras, and since when they are recorded
+  make licence                         a licence as a customer gets it, signed and installed
   make search PLATE='*77*' MATCH=pattern
   LOGIN=iryna make audit               who searched for what, as the auditor
 TEXT

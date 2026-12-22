@@ -69,6 +69,8 @@ jobs:
       - run: make demo
       - name: Alerts arrive, searches answer and the audit log is intact
         run: make smoke
+      - name: The vendor signs a licence and the site installs it
+        run: make licence
       - name: Every database goes away once, then the power
         run: script --quiet --return --command 'make drill' /dev/null # in a terminal, like at a desk
       - name: Logs
