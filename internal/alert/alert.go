@@ -64,10 +64,22 @@ type Alert struct {
 	ClosedAt       *time.Time
 	Outcome        *Outcome
 	Note           string
+
+	// The video around it, see Video. Nil when the camera has none.
+	VideoState  *VideoState
+	VideoFrom   *time.Time
+	VideoTo     *time.Time
+	VideoFile   *string
+	VideoSize   *int64
+	VideoSHA256 []byte
 }
 
-// Subjects covers the subjects of all alerts.
-const Subjects = "alerts.v1.>"
+const (
+	// Subjects covers all alerts and their videos.
+	Subjects = "alerts.v1.>"
+	// ChangeSubjects covers the alerts alone.
+	ChangeSubjects = "alerts.v1.*"
+)
 
 func (a Alert) Subject() string { return "alerts.v1." + a.CameraID.String() }
 

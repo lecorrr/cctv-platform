@@ -77,6 +77,27 @@ message AlertChanged {
   google.protobuf.Timestamp last_seen_at = 12;
 }
 
+// What became of the video around an alert.
+// Subject: alerts.v1.<camera_id>.video. Nats-Msg-Id: <alert_id>:video.
+message AlertVideo {
+  string alert_id = 1;
+  string camera_id = 2;
+  VideoState state = 3;
+  // What the video shows. Shorter than planned when the camera was away for a part of the time.
+  google.protobuf.Timestamp starts_at = 4;
+  google.protobuf.Timestamp ends_at = 5;
+  // Only for a stored video.
+  int64 size_bytes = 6;
+  bytes sha256 = 7;
+}
+
+enum VideoState {
+  VIDEO_STATE_UNSPECIFIED = 0;
+  VIDEO_STATE_STORED = 1;
+  // The camera was not recorded at that time.
+  VIDEO_STATE_MISSING = 2;
+}
+
 enum PlateMatch {
   PLATE_MATCH_UNSPECIFIED = 0;
   PLATE_MATCH_EXACT = 1;
