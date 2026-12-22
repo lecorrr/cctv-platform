@@ -369,7 +369,7 @@ func TestOutboxPublishesCommittedChangesInOrder(t *testing.T) {
 func TestTheDatabaseRefusesWhatTheRulesForbid(t *testing.T) {
 	s := newSite(t)
 	s.see(t, s.watch(t, "AA1234BB"), s.north, noon)
-	for constraint, sql := range map[string]string{
+	refused(t, s.db, map[string]string{
 		"users_known_role":                    `UPDATE users SET role = 'root'`,
 		"users_lower_case_login":              `UPDATE users SET login = 'Olena' WHERE login = 'olena'`,
 		"watch_entries_normalised_plate":      `UPDATE watch_entries SET plate = 'aa 1234'`,
@@ -385,9 +385,14 @@ func TestTheDatabaseRefusesWhatTheRulesForbid(t *testing.T) {
 		"alert_sightings_count_once":          `INSERT INTO alert_sightings SELECT * FROM alert_sightings`,
 		"sessions_expire_after_start":         `INSERT INTO sessions (token_hash, user_id, expires_at) SELECT 'x', id, now() - interval '1 s' FROM users LIMIT 1`,
 		"audit_records_sha256":                `INSERT INTO audit_records SELECT seq + 1000, at, actor, action, object, reason, details, remote_ip, prev_hash, 'short' FROM audit_records LIMIT 1`,
-	} {
+	})
+}
+
+func refused(t *testing.T, db *testenv.Postgres, statements map[string]string) {
+	t.Helper()
+	for constraint, sql := range statements {
 		var pgErr *pgconn.PgError
-		if assert.ErrorAs(t, s.db.Exec(sql), &pgErr, constraint) {
+		if assert.ErrorAs(t, db.Exec(sql), &pgErr, constraint) {
 			assert.Equal(t, constraint, pgErr.ConstraintName)
 		}
 	}

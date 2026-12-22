@@ -14,12 +14,14 @@ import (
 
 const selectAlert = `
 	SELECT a.id, a.version, a.status, w.priority, a.lookalike, w.id, w.plate, a.plate_read, w.reason, c.id, c.name, a.sightings,
-	       a.first_seen_at, a.last_seen_at, ack.login, a.acknowledged_at, cl.login, a.closed_at, a.outcome, a.note
+	       a.first_seen_at, a.last_seen_at, ack.login, a.acknowledged_at, cl.login, a.closed_at, a.outcome, a.note,
+	       v.state, v.starts_at, v.ends_at, v.file, v.size_bytes, v.sha256
 	FROM alerts a
 	JOIN watch_entries w ON w.id = a.watch_entry_id
 	JOIN cameras c ON c.id = a.camera_id
 	LEFT JOIN users ack ON ack.id = a.acknowledged_by
 	LEFT JOIN users cl ON cl.id = a.closed_by
+	LEFT JOIN alert_videos v ON v.alert_id = a.id
 	WHERE a.camera_id IN (` + visibleCameras + `)`
 
 type AlertFilter struct {

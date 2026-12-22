@@ -18,12 +18,15 @@ const (
 // addToOutbox stores the alert's new state beside the change itself, so that a change is published
 // exactly when it was committed, also when NATS is away at that moment.
 func addToOutbox(ctx context.Context, tx pgx.Tx, a alert.Alert) error {
-	payload, err := proto.Marshal(a.ToProto())
+	return writeOutbox(ctx, tx, a.Subject(), a.MessageID(), a.ToProto())
+}
+
+func writeOutbox(ctx context.Context, tx pgx.Tx, subject, id string, msg proto.Message) error {
+	payload, err := proto.Marshal(msg)
 	if err != nil {
-		return fmt.Errorf("encode alert: %w", err)
+		return fmt.Errorf("encode %s: %w", subject, err)
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO outbox (subject, message_id, payload) VALUES ($1, $2, $3)`,
-		a.Subject(), a.MessageID(), payload)
+	_, err = tx.Exec(ctx, `INSERT INTO outbox (subject, message_id, payload) VALUES ($1, $2, $3)`, subject, id, payload)
 	if err != nil {
 		return fmt.Errorf("write outbox: %w", err)
 	}

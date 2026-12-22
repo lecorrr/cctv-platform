@@ -24,6 +24,9 @@ const (
 	AlertClosed       Action = "alert.close"
 	DetectionSearch   Action = "search.detections"
 	SimilarSearch     Action = "search.similar_vehicles"
+	RecordingPlayed   Action = "recording.play"
+	VideoStored       Action = "alert.video_store"
+	VideoViewed       Action = "alert.video_view"
 	AuditRead         Action = "audit.read"
 	AuditVerified     Action = "audit.verify"
 	UserAdded         Action = "user.add"
@@ -31,6 +34,8 @@ const (
 	DeviceAdded       Action = "device.add"
 	DeviceRevoked     Action = "device.revoke"
 	DeviceKeyReplaced Action = "device.replace_key"
+	CameraConnected   Action = "camera.connect"
+	CameraRemoved     Action = "camera.disconnect"
 )
 
 type Entry struct {

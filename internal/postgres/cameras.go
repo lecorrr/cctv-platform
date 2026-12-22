@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,11 @@ type Camera struct {
 	ID    uuid.UUID
 	Name  string
 	Group string
+
+	// How the recorder last found its video. Nil when it has none, or nobody has looked yet.
+	Online    *bool
+	Since     *time.Time
+	CheckedAt *time.Time
 }
 
 // Every read of alerts and cameras by a user goes through this condition. $1 is the user.
@@ -21,8 +27,8 @@ const visibleCameras = `SELECT c.id FROM cameras c JOIN user_camera_groups g ON 
 
 func (s *Store) VisibleCameras(ctx context.Context, userID uuid.UUID) ([]Camera, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT c.id, c.name, g.name
-		FROM cameras c JOIN camera_groups g ON g.id = c.group_id
+		SELECT c.id, c.name, g.name, s.online, s.since, s.checked_at
+		FROM cameras c JOIN camera_groups g ON g.id = c.group_id LEFT JOIN camera_streams s ON s.camera_id = c.id
 		WHERE c.id IN (`+visibleCameras+`)
 		ORDER BY g.name, c.name`, userID)
 	if err != nil {
