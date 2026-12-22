@@ -20,6 +20,8 @@ const (
 	// Well under ackWait, so that a batch waiting for its next try is not handed to another worker.
 	lastRetry = 15 * time.Second
 
+	stopTimeout = 5 * time.Second
+
 	headerReason   = "Cctv-Reason"
 	headerSubject  = "Cctv-Subject"
 	headerSequence = "Cctv-Stream-Sequence"
@@ -66,14 +68,13 @@ type received[T any] struct {
 
 func (w *Worker[T]) Run(ctx context.Context) error {
 	log := w.Log.With("consumer", w.Consumer)
-	watch := &lagWatch{js: w.JetStream, consumer: w.Consumer, log: log}
+	watch := lagWatch{js: w.JetStream, consumer: w.Consumer, log: log}
 	go watch.run(ctx)
 
 	var consumer jetstream.Consumer
 	for {
 		var err error
 		if consumer == nil {
-			// Messages lost while the service was away show only until the first new one is finished.
 			if err = watch.check(ctx); err == nil {
 				consumer, err = w.JetStream.Consumer(ctx, Detections, w.Consumer)
 			}
@@ -82,9 +83,11 @@ func (w *Worker[T]) Run(ctx context.Context) error {
 			err = w.next(ctx, consumer, log)
 		}
 		if ctx.Err() != nil {
-			// The process ends next, and the last acknowledgements may still be in the buffer.
-			if err := w.JetStream.Conn().FlushTimeout(time.Second); err != nil {
-				log.Warn("the last batch may come again", "error", err)
+			// It also pushes out what was given back last, which may still be in the buffer.
+			last, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+			defer cancel()
+			if err := watch.check(last); err != nil {
+				log.Warn("cannot save the progress", "error", err)
 			}
 			return nil
 		}
@@ -131,7 +134,7 @@ func (w *Worker[T]) process(ctx context.Context, batch []received[T], log *slog.
 		err := w.Handle(ctx, items)
 		handleSeconds.WithLabelValues(w.Consumer).Observe(time.Since(start).Seconds())
 		if err == nil {
-			w.acknowledge(batch, log)
+			w.acknowledge(ctx, batch, log)
 			return
 		}
 		if ctx.Err() != nil {
@@ -164,10 +167,19 @@ func (w *Worker[T]) process(ctx context.Context, batch []received[T], log *slog.
 	}
 }
 
-func (w *Worker[T]) acknowledge(batch []received[T], log *slog.Logger) {
-	for _, r := range batch {
-		if err := r.msg.Ack(); err != nil {
-			// The message comes again and handling it twice changes nothing.
+func (w *Worker[T]) acknowledge(ctx context.Context, batch []received[T], log *slog.Logger) {
+	// The work is done, so a stop does not interrupt this.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	defer cancel()
+	for i, r := range batch {
+		var err error
+		if i < len(batch)-1 {
+			err = r.msg.Ack()
+		} else {
+			err = r.msg.DoubleAck(ctx) // the server confirms the last one, and with it those before
+		}
+		if err != nil {
+			// The messages come again, and handling them twice changes nothing.
 			log.Warn("cannot acknowledge", "error", err)
 			return
 		}

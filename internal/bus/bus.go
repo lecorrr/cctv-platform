@@ -52,6 +52,7 @@ const (
 	Alerts      = "ALERTS"
 	AuditHeads  = "AUDIT_HEADS"
 	DeadLetters = "DEAD_LETTERS"
+	Progress    = "PROGRESS"
 
 	IndexEvents  = "index-events"
 	IndexVectors = "index-vectors"
@@ -61,6 +62,7 @@ const (
 	WatchlistChanged = "watchlist.v1.changed"
 	auditHeadSubject = "audit.v1.head"
 	deadLetterPrefix = "dlq.v1."
+	progressPrefix   = "progress.v1."
 
 	// A batch is redelivered when it is neither finished nor extended for this long, which takes a crash: a worker
 	// that stops gives its batch back. Alerts cannot wait that long.
@@ -104,6 +106,12 @@ func streams(sizes Sizes) []jetstream.StreamConfig {
 			Description: "Messages that a service could not process, with the reason in the headers.",
 			Subjects:    []string{deadLetterPrefix + ">"},
 			MaxAge:      30 * 24 * time.Hour,
+		},
+		{
+			Name:              Progress,
+			Description:       "The last detection that each consumer is done with, to notice detections dropped unread.",
+			Subjects:          []string{progressPrefix + "*"},
+			MaxMsgsPerSubject: 1,
 		},
 	}
 }

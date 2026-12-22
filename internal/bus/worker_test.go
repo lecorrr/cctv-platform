@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -208,4 +209,48 @@ func TestAStoppedWorkerLeavesItsBatchToTheNextOne(t *testing.T) {
 	startWorker(t, n, s)
 	eventuallySaved(t, s, want)
 	assert.Less(t, time.Since(started), 5*time.Second, "the batch waited for its time to acknowledge")
+}
+
+func lostMessages(t *testing.T) float64 {
+	t.Helper()
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if family.GetName() == "consumer_lost_messages_total" {
+			for _, m := range family.GetMetric() {
+				if m.GetLabel()[0].GetValue() == bus.IndexEvents {
+					return m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func TestMessagesDroppedUnreadAreCounted(t *testing.T) {
+	n := testenv.StartNATS(t)
+	n.Setup()
+	_, setup := n.Connect("setup")
+	stream, err := setup.Stream(t.Context(), bus.Detections)
+	require.NoError(t, err)
+	_, js := n.Connect("ingest")
+	s := &store{}
+	before := lostMessages(t)
+	items := numbers(10)
+
+	publish(t, js, items[:4]...)
+	stop := startWorker(t, n, s)
+	eventuallySaved(t, s, items[:4])
+	stop()
+	require.NoError(t, stream.Purge(t.Context()), "old messages leave the stream like this too")
+	stop = startWorker(t, n, s)
+	time.Sleep(200 * time.Millisecond)
+	stop()
+	assert.Zero(t, lostMessages(t)-before, "the messages had been processed")
+
+	publish(t, js, items[4:]...)
+	require.NoError(t, stream.Purge(t.Context(), jetstream.WithPurgeSequence(9)))
+	startWorker(t, n, s)
+	eventuallySaved(t, s, slices.Concat(items[:4], items[8:]))
+	assert.InDelta(t, 4, lostMessages(t)-before, 0, "messages 5 to 8 were dropped before anyone read them")
 }

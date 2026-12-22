@@ -2,8 +2,10 @@ package bus
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
-	"sync"
+	"strconv"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -23,21 +25,20 @@ var (
 	}, []string{"consumer"})
 )
 
-// lagWatch reports how far a consumer is behind. A stream that is full drops its oldest messages, also the ones
-// that nobody has processed, and says nothing about it. This compares both ends and does say it.
+// lagWatch reports how far a consumer is behind, and what it will never see: a full stream drops its oldest messages,
+// also those that nobody has processed, and says nothing about it. The consumer's own position does not tell either,
+// because the server moves it along with the stream. So the position is also kept as a message in a stream of its own,
+// and a gap between it and the oldest detection is a loss.
 type lagWatch struct {
 	js       jetstream.JetStream
 	consumer string
 	log      *slog.Logger
-
-	mu       sync.Mutex
-	reported uint64
 }
 
 func (l *lagWatch) run(ctx context.Context) {
 	for sleep(ctx, lagInterval) {
 		if err := l.check(ctx); err != nil && ctx.Err() == nil {
-			l.log.Warn("cannot read the consumer's state", "error", err)
+			l.log.Warn("cannot check for lost messages", "error", err)
 		}
 	}
 }
@@ -54,14 +55,41 @@ func (l *lagWatch) check(ctx context.Context) error {
 	info := consumer.CachedInfo()
 	pending.WithLabelValues(l.consumer).Set(float64(info.NumPending + uint64(info.NumAckPending)))
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	accounted := max(info.AckFloor.Stream, l.reported)
-	if first := stream.CachedInfo().State.FirstSeq; first > accounted+1 {
-		missing := first - 1 - accounted
-		l.reported = first - 1
-		lost.WithLabelValues(l.consumer).Add(float64(missing))
-		l.log.Error("the stream dropped messages before they were processed", "messages", missing)
+	done, revision, err := l.progress(ctx)
+	if err != nil {
+		return err
+	}
+	gone := max(stream.CachedInfo().State.FirstSeq, 1) - 1
+	now := max(info.AckFloor.Stream, gone)
+	if now <= done {
+		return nil
+	}
+	// Of several instances that notice the same loss, the first one to save reports it.
+	_, err = l.js.Publish(ctx, progressPrefix+l.consumer, []byte(strconv.FormatUint(now, 10)),
+		jetstream.WithExpectLastSequencePerSubject(revision))
+	if err != nil {
+		return fmt.Errorf("save the progress: %w", err)
+	}
+	if gone > done {
+		lost.WithLabelValues(l.consumer).Add(float64(gone - done))
+		l.log.Error("the stream dropped messages before they were processed", "messages", gone-done)
 	}
 	return nil
+}
+
+// progress returns the last message that this consumer is done with, and the revision of that record.
+func (l *lagWatch) progress(ctx context.Context) (done, revision uint64, err error) {
+	stream, err := l.js.Stream(ctx, Progress)
+	if err != nil {
+		return 0, 0, err
+	}
+	msg, err := stream.GetLastMsgForSubject(ctx, progressPrefix+l.consumer)
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	done, err = strconv.ParseUint(string(msg.Data), 10, 64)
+	return done, msg.Sequence, err
 }
