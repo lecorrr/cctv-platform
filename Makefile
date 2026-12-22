@@ -40,7 +40,7 @@ discover: ## search the networks of this machine for ONVIF cameras
 	@docker run --rm --network host cctv-platform:$$(sed -n 's/^VERSION=//p' .env) cctvctl camera discover
 
 video: ## save the video of the newest alert to alert.mp4
-	@$(RUN) --no-TTY opcli video -wait 2m < /dev/null > alert.mp4 || { rm -f alert.mp4; exit 1; }
+	@$(RUN) --no-TTY opcli video -wait 3m < /dev/null > alert.mp4 || { rm -f alert.mp4; exit 1; }
 	@echo "saved alert.mp4"
 
 search: ## search detections: PLATE=AA1234BB MATCH=exact|pattern|similar

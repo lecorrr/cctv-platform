@@ -80,7 +80,7 @@ func showsSighting(a operatorapi.Alert) bool {
 // findVideo returns the alert, or the newest one whose video shows the sighting, when that video is stored.
 func findVideo(ctx context.Context, c *client, id string, until time.Time) (operatorapi.Alert, error) {
 	stored := func(a operatorapi.Alert) bool { return a.Video != nil && a.Video.State == operatorapi.Stored }
-	for {
+	for first := true; ; first = false {
 		if id != "" {
 			var a operatorapi.Alert
 			if err := c.call(ctx, http.MethodGet, "/v1/alerts/"+id, nil, &a); err != nil {
@@ -105,6 +105,9 @@ func findVideo(ctx context.Context, c *client, id string, until time.Time) (oper
 		}
 		if time.Now().After(until) {
 			return operatorapi.Alert{}, errors.New("no video is ready")
+		}
+		if first {
+			fmt.Fprintln(os.Stderr, "waiting for a video, which is ready half a minute after its alert")
 		}
 		select {
 		case <-ctx.Done():

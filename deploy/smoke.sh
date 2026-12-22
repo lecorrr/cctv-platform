@@ -38,7 +38,7 @@ clocks() {
 }
 shown=$(clocks | compose run --rm --no-deps --no-TTY camsim camsim check-video -from "$from" -to "$to") ||
     fail "the video does not show what it should"
-echo "video:  $(echo "$told" | head -n 1), $shown"
+echo "video:  $(echo "$told" | grep 'first seen'), $shown"
 
 intact=$(compose run --rm --no-TTY ctl videos verify < /dev/null) || fail "the videos are not as they were stored: $intact"
 echo "        $intact"
