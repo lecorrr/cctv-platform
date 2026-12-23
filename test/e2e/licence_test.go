@@ -51,9 +51,7 @@ func TestALicenceComesFromTheVendor(t *testing.T) {
 	p.ctl("", "device", "add", "-name", "second", "-camera", "a=north")
 
 	// The same file at another customer's.
-	other := build(t)
-	other.vendor = p.vendor
-	other.bin = p.bin
+	other := p.another()
 	other.ctl("", "setup")
 	out, err = other.tryCtl(signed, "licence", "install")
 	require.Error(t, err)

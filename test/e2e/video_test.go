@@ -29,7 +29,7 @@ func TestAnAlertKeepsItsVideo(t *testing.T) {
 	for _, name := range []string{"ingest", "alerter", "recorder", "api"} {
 		p.start(name)
 	}
-	token := p.signIn()
+	token := p.signIn("north,south")
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		for _, item := range p.call(token, "GET", "/v1/cameras", nil)["items"].([]any) {
 			camera := item.(map[string]any)
@@ -46,7 +46,7 @@ func TestAnAlertKeepsItsVideo(t *testing.T) {
 	}, 40*time.Second, 200*time.Millisecond)
 
 	const plate = "AA1234BB"
-	p.call(token, "POST", "/v1/watch-entries", map[string]string{"plate": plate, "reason": "stolen, case 17-2026", "priority": "high"})
+	p.watch(token, plate, "local")
 	time.Sleep(300 * time.Millisecond) // the alerter reloads the list within milliseconds
 	seen := time.Now().UTC().Truncate(time.Millisecond)
 	var batch []detection.Detection

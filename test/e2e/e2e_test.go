@@ -36,7 +36,8 @@ import (
 const password = "correct horse battery"
 
 type platform struct {
-	t          *testing.T
+	t *testing.T
+	// Where the programs are.
 	bin        string
 	nats       *testenv.NATS
 	db         *testenv.Postgres
@@ -51,16 +52,24 @@ type platform struct {
 
 func build(t *testing.T) *platform {
 	t.Helper()
-	p := &platform{t: t, bin: t.TempDir(), nats: testenv.StartNATS(t), db: testenv.StartPostgres(t),
-		clickhouse: testenv.StartClickHouse(t), qdrant: testenv.StartQdrant(t), media: testenv.StartMediaMTX(t), videos: t.TempDir(),
-		ports: map[string]int{}, running: map[string]*exec.Cmd{}}
-	var err error
-	p.vendor, err = licence.NewSigningKey("test")
+	bin := t.TempDir()
+	vendor, err := licence.NewSigningKey("test")
 	require.NoError(t, err)
-	cmd := exec.Command("go", "build", "-o", p.bin, "-ldflags", "-X github.com/lecorrr/cctv-platform/internal/licence.vendorKeys="+p.vendor.Public(), "./cmd/...")
+	cmd := exec.Command("go", "build", "-o", bin, "-ldflags", "-X github.com/lecorrr/cctv-platform/internal/licence.vendorKeys="+vendor.Public(), "./cmd/...")
 	cmd.Dir = testenv.RepoRoot()
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
+	return newPlatform(t, bin, vendor)
+}
+
+// another is a second installation of the same programs.
+func (p *platform) another() *platform { return newPlatform(p.t, p.bin, p.vendor) }
+
+func newPlatform(t *testing.T, bin string, vendor licence.SigningKey) *platform {
+	t.Helper()
+	p := &platform{t: t, bin: bin, vendor: vendor, nats: testenv.StartNATS(t), db: testenv.StartPostgres(t),
+		clickhouse: testenv.StartClickHouse(t), qdrant: testenv.StartQdrant(t), media: testenv.StartMediaMTX(t), videos: t.TempDir(),
+		ports: map[string]int{}, running: map[string]*exec.Cmd{}}
 	t.Cleanup(func() {
 		for _, cmd := range p.running {
 			_ = cmd.Process.Kill()
@@ -84,6 +93,7 @@ func (p *platform) env(role, user string) []string {
 		"QDRANT_HOST="+p.qdrant.Host, fmt.Sprintf("QDRANT_PORT=%d", p.qdrant.Port), "QDRANT_API_KEY="+p.qdrant.APIKey, "QDRANT_COLLECTION="+p.qdrant.Collection,
 		"MEDIA_CONTROL_URL="+p.media.ControlURL, "MEDIA_PLAYBACK_URL="+p.media.PlaybackURL, "MEDIA_USER="+media.User, "MEDIA_PASSWORD="+media.Password,
 		"RECORDINGS_MAX_AGE=1h", "VIDEO_FOLDER="+p.videos, "CAMERA_SECRET="+strings.Repeat("secret", 8),
+		"EXCHANGE_SECRET="+strings.Repeat("secret", 8), "UPLINK_INTERVAL=1s", fmt.Sprintf("CENTRE_ADDR=127.0.0.1:%d", p.ports["sites"]),
 		"INGEST_DB_PASSWORD=test", "ALERTER_DB_PASSWORD=test", "RECORDER_DB_PASSWORD=test", "API_DB_PASSWORD=test",
 		"CENTRE_DB_PASSWORD=test", "UPLINK_DB_PASSWORD=test",
 	)
@@ -119,10 +129,17 @@ func (p *platform) addDevice(cameras ...string) (key string, ids map[string]uuid
 	return device.Key, device.Cameras
 }
 
-func (p *platform) signIn() string {
+// signIn adds a supervisor who sees some camera groups, and returns the token of a session.
+func (p *platform) signIn(groups string) string {
 	p.t.Helper()
-	p.ctl(password+"\n", "user", "add", "-login", "olena", "-role", "supervisor", "-groups", "north,south")
+	p.ctl(password+"\n", "user", "add", "-login", "olena", "-role", "supervisor", "-groups", groups)
 	return p.call("", "POST", "/v1/sessions", map[string]string{"login": "olena", "password": password})["token"].(string)
+}
+
+func (p *platform) watch(token, plate, scope string) uuid.UUID {
+	p.t.Helper()
+	entry := p.call(token, "POST", "/v1/watch-entries", map[string]string{"plate": plate, "reason": "stolen, case 17-2026", "priority": "high", "scope": scope})
+	return uuid.MustParse(entry["id"].(string))
 }
 
 func (p *platform) reporter(key string) *sim.Reporter {
@@ -208,15 +225,14 @@ func TestNothingIsLostOrCountedTwice(t *testing.T) {
 	for _, name := range []string{"ingest", "indexer", "alerter", "api"} {
 		p.start(name)
 	}
-	token := p.signIn()
+	token := p.signIn("north,south")
 
 	cameras := []uuid.UUID{ids["north 1"], ids["north 2"], ids["south 1"]}
 	world := sim.NewWorld(7, 300, cameras)
 	var watched []watchlist.Entry
 	for i := range 20 {
 		plate := world.Vehicles[i*3].Plate
-		entry := p.call(token, "POST", "/v1/watch-entries", map[string]string{"plate": plate, "reason": "stolen, case 17-2026", "priority": "high"})
-		watched = append(watched, watchlist.Entry{ID: uuid.MustParse(entry["id"].(string)), Plate: plate})
+		watched = append(watched, watchlist.Entry{ID: p.watch(token, plate, "local"), Plate: plate})
 	}
 	time.Sleep(300 * time.Millisecond) // the alerter reloads the list within milliseconds
 	list := watchlist.NewList(watched)
