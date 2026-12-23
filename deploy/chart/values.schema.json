@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A setting that is misspelt is an error, and not one that changes nothing.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": { "type": "object" },
+    "registry": { "type": "string", "pattern": "^$|/$" },
+    "version": { "type": "string" },
+    "host": { "type": "string" },
+    "tlsSecret": { "type": "string" },
+    "centre": {
+      "type": "object", "additionalProperties": false,
+      "properties": { "open": { "type": "boolean" } }
+    },
+    "detectionsMaxBytes": { "type": "integer", "minimum": 10000000 },
+    "recordingsMaxAge": { "type": "string", "pattern": "^[0-9]+h$" },
+    "timeZone": { "type": "string", "minLength": 1 },
+    "backupFolder": { "type": "string", "pattern": "^$|^/" },
+    "grafana": { "type": "boolean" },
+    "clusterNetwork": { "type": "string", "pattern": "^[0-9.]+/[0-9]+$" },
+    "ingressNamespace": { "type": "string", "minLength": 1 },
+    "storage": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "class": { "type": "string" },
+        "postgres": { "$ref": "#/definitions/size" },
+        "nats": { "$ref": "#/definitions/size" },
+        "clickhouse": { "$ref": "#/definitions/size" },
+        "qdrant": { "$ref": "#/definitions/size" },
+        "recordings": { "$ref": "#/definitions/size" },
+        "videos": { "$ref": "#/definitions/size" },
+        "work": { "$ref": "#/definitions/size" },
+        "backups": { "$ref": "#/definitions/size" },
+        "prometheus": { "$ref": "#/definitions/size" }
+      }
+    },
+    "resources": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "service": { "$ref": "#/definitions/needs" },
+        "api": { "$ref": "#/definitions/needs" },
+        "postgres": { "$ref": "#/definitions/needs" },
+        "nats": { "$ref": "#/definitions/needs" },
+        "clickhouse": { "$ref": "#/definitions/needs" },
+        "qdrant": { "$ref": "#/definitions/needs" },
+        "mediamtx": { "$ref": "#/definitions/needs" },
+        "prometheus": { "$ref": "#/definitions/needs" },
+        "grafana": { "$ref": "#/definitions/needs" },
+        "restic": { "$ref": "#/definitions/needs" },
+        "demoCameras": { "$ref": "#/definitions/needs" }
+      }
+    },
+    "demo": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "cameras": { "type": "string" },
+        "rate": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  },
+  "definitions": {
+    "size": { "type": "string", "pattern": "^[0-9]+[GT]i$" },
+    "needs": {
+      "type": "object", "additionalProperties": false, "required": ["cpu", "memory", "limit"],
+      "properties": {
+        "cpu": { "type": "string", "pattern": "^[0-9]+m?$" },
+        "memory": { "type": "string", "pattern": "^[0-9]+[MG]i$" },
+        "limit": { "type": "string", "pattern": "^[0-9]+[MG]i$" }
+      }
+    }
+  }
+}

@@ -1,0 +1,93 @@
+{{- $prometheus := dict "root" . "name" "prometheus" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  labels: {{- include "labels" $prometheus | nindent 4 }}
+spec:
+  selector: {{- include "selector" $prometheus | nindent 4 }}
+  ports: [{ name: http, port: 9090 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: prometheus
+  labels: {{- include "labels" $prometheus | nindent 4 }}
+spec:
+  serviceName: prometheus
+  selector:
+    matchLabels: {{- include "selector" $prometheus | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "selector" $prometheus | nindent 8 }}
+      annotations: {{- include "checksum" (print (.Files.Get "files/prometheus.yml") (.Files.Get "files/rules.yml")) | nindent 8 }}
+    spec:
+      {{- include "pod" 65534 | nindent 6 }}
+      containers:
+        - name: prometheus
+          image: {{ .Values.registry }}{{ .Values.images.prometheus }}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=30d
+            - --storage.tsdb.retention.size=2GB
+          ports: [{ name: http, containerPort: 9090 }]
+          {{- include "probes" (dict "tries" 60 "check" "httpGet: { path: /-/ready, port: 9090 }") | nindent 10 }}
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.prometheus | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /prometheus }
+            - { name: config, mountPath: /etc/prometheus }
+      volumes:
+        - { name: config, configMap: { name: prometheus } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: {{- include "claim" $prometheus | nindent 8 }}
+{{- if .Values.grafana }}
+{{- $grafana := dict "root" . "name" "grafana" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  labels: {{- include "labels" $grafana | nindent 4 }}
+spec:
+  selector: {{- include "selector" $grafana | nindent 4 }}
+  ports: [{ name: http, port: 3000 }]
+---
+# Everything in it comes from files, so it keeps nothing.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  labels: {{- include "labels" $grafana | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "selector" $grafana | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "selector" $grafana | nindent 8 }}
+      annotations: {{- include "checksum" (print (.Files.Get "files/grafana.ini") (.Files.Get "files/site.json")) | nindent 8 }}
+    spec:
+      {{- include "pod" 472 | nindent 6 }}
+      containers:
+        - name: grafana
+          image: {{ .Values.registry }}{{ .Values.images.grafana }}
+          env:
+            {{- include "secret" (list "GF_SECURITY_ADMIN_PASSWORD" "GRAFANA_PASSWORD") | nindent 12 }}
+          ports: [{ name: http, containerPort: 3000 }]
+          {{- include "probes" (dict "tries" 60 "check" "httpGet: { path: /api/health, port: 3000 }") | nindent 10 }}
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.grafana | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/grafana/grafana.ini, subPath: grafana.ini }
+            - { name: config, mountPath: /etc/grafana/provisioning/datasources/platform.yml, subPath: datasource.yml }
+            - { name: config, mountPath: /etc/grafana/provisioning/dashboards/platform.yml, subPath: dashboards.yml }
+            - { name: config, mountPath: /etc/grafana/dashboards/site.json, subPath: site.json }
+            - { name: data, mountPath: /var/lib/grafana }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: config, configMap: { name: grafana } }
+        - { name: data, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+{{- end }}

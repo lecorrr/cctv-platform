@@ -1,0 +1,50 @@
+{{- $me := dict "root" . "name" "postgres" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels: {{- include "labels" $me | nindent 4 }}
+spec:
+  selector: {{- include "selector" $me | nindent 4 }}
+  ports: [{ name: postgres, port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels: {{- include "labels" $me | nindent 4 }}
+spec:
+  serviceName: postgres
+  selector:
+    matchLabels: {{- include "selector" $me | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "selector" $me | nindent 8 }}
+    spec:
+      {{- include "pod" 70 | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: {{ .Values.registry }}{{ .Values.images.postgres }}
+          # The log says which statement failed and not with which values: plates and logins are among them.
+          args: ["postgres", "-c", "log_error_verbosity=terse", "-c", "log_min_error_statement=panic"]
+          env:
+            - { name: POSTGRES_DB, value: cctv }
+            - { name: POSTGRES_USER, value: cctv_owner }
+            {{- include "secret" (list "POSTGRES_PASSWORD" "POSTGRES_PASSWORD") | nindent 12 }}
+          ports: [{ name: postgres, containerPort: 5432 }]
+          # Over TCP: while the image creates the database, its server listens on the socket only.
+          {{- $check := `exec: { command: ["pg_isready", "--host=127.0.0.1", "--username=cctv_owner", "--dbname=cctv"] }` }}
+          {{- include "probes" (dict "tries" 150 "check" $check) | nindent 10 }}
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.postgres | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql }
+            - { name: run, mountPath: /var/run/postgresql }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: run, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: {{- include "claim" $me | nindent 8 }}

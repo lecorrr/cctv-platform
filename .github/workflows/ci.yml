@@ -36,6 +36,8 @@ jobs:
         run: make test
       - name: The alarms go off when they should
         run: make test-alarms
+      - name: The Helm chart says what compose.yaml says
+        run: make test-chart
       - name: Contracts
         run: make lint-contracts
       - name: The events stay readable for services that are not updated yet

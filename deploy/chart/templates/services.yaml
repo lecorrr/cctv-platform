@@ -1,0 +1,132 @@
+{{/* One of our services. "env", "ports" and "volumes" are YAML in a string; "folders" says where the volumes go. */}}
+{{- define "service" }}
+{{- $root := .root }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .name }}
+  labels: {{- include "labels" . | nindent 4 }}
+spec:
+  selector: {{- include "selector" . | nindent 4 }}
+  ports:
+    - { name: monitor, port: 9090 }
+    {{- if .http }}
+    - { name: http, port: 8080 }
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  labels: {{- include "labels" . | nindent 4 }}
+spec:
+  {{- if .alone }}
+  # Two at a time would do the same work twice.
+  strategy: { type: Recreate }
+  {{- end }}
+  selector:
+    matchLabels: {{- include "selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "selector" . | nindent 8 }}
+    spec:
+      {{- include "pod" 65532 | nindent 6 }}
+      containers:
+        - name: {{ .name }}
+          image: {{ include "platform-image" .root }}
+          command: [{{ .name }}]
+          env: {{- .env | nindent 12 }}
+          # Ready means that the databases are there and have the tables of this version, so the order in which
+          # everything starts does not matter.
+          readinessProbe: { httpGet: { path: /readyz, port: 9090 }, periodSeconds: 5, timeoutSeconds: 5 }
+          livenessProbe: { httpGet: { path: /livez, port: 9090 }, periodSeconds: 10, timeoutSeconds: 5 }
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" (.resources | default .root.Values.resources.service) | nindent 12 }}
+          {{- with .folders }}
+          volumeMounts:
+            {{- range $claim, $readOnly := . }}
+            - { name: {{ $claim }}, mountPath: /{{ $claim }}, readOnly: {{ $readOnly }} }
+            {{- end }}
+          {{- end }}
+      {{- with .folders }}
+      volumes:
+        {{- range $claim, $readOnly := . }}
+        - { name: {{ $claim }}, persistentVolumeClaim: { claimName: {{ $claim }} } }
+        {{- end }}
+      {{- end }}
+{{- end }}
+
+{{- define "ingest-env" -}}
+{{ include "postgres-client" (dict "role" "cctv_ingest" "key" "INGEST_DB_PASSWORD") }}
+{{ include "nats-client" (dict "user" "ingest" "key" "NATS_INGEST_PASSWORD") }}
+{{- end }}
+{{ include "service" (dict "root" . "name" "ingest" "http" true "env" (include "ingest-env" .)) }}
+
+{{- define "indexer-env" -}}
+{{ include "nats-client" (dict "user" "indexer" "key" "NATS_INDEXER_PASSWORD") }}
+{{ include "clickhouse-client" . }}
+{{ include "qdrant-client" . }}
+{{- end }}
+{{ include "service" (dict "root" . "name" "indexer" "env" (include "indexer-env" .)) }}
+
+{{- define "alerter-env" -}}
+{{ include "postgres-client" (dict "role" "cctv_alerter" "key" "ALERTER_DB_PASSWORD") }}
+{{ include "nats-client" (dict "user" "alerter" "key" "NATS_ALERTER_PASSWORD") }}
+{{- end }}
+{{ include "service" (dict "root" . "name" "alerter" "env" (include "alerter-env" .)) }}
+
+{{- define "recorder-env" -}}
+{{ include "postgres-client" (dict "role" "cctv_recorder" "key" "RECORDER_DB_PASSWORD") }}
+{{ include "nats-client" (dict "user" "recorder" "key" "NATS_RECORDER_PASSWORD") }}
+- { name: MEDIA_CONTROL_URL, value: "http://mediamtx:9997" }
+- { name: MEDIA_PLAYBACK_URL, value: "http://mediamtx:9996" }
+- { name: MEDIA_USER, value: recorder }
+{{ include "secret" (list "MEDIA_PASSWORD" "MEDIA_RECORDER_PASSWORD") }}
+{{ include "secret" (list "CAMERA_SECRET" "CAMERA_SECRET") }}
+- { name: VIDEO_FOLDER, value: /videos }
+- { name: RECORDINGS_MAX_AGE, value: {{ .Values.recordingsMaxAge | quote }} }
+{{- end }}
+{{ include "service" (dict "root" . "name" "recorder" "alone" true "env" (include "recorder-env" .) "folders" (dict "videos" false)) }}
+
+{{- define "api-env" -}}
+{{ include "postgres-client" (dict "role" "cctv_api" "key" "API_DB_PASSWORD") }}
+{{ include "nats-client" (dict "user" "api" "key" "NATS_API_PASSWORD") }}
+{{ include "clickhouse-client" . }}
+{{ include "qdrant-client" . }}
+- { name: MEDIA_PLAYBACK_URL, value: "http://mediamtx:9996" }
+- { name: MEDIA_USER, value: api }
+{{ include "secret" (list "MEDIA_PASSWORD" "MEDIA_API_PASSWORD") }}
+- { name: VIDEO_FOLDER, value: /videos }
+# The ingress controller is a pod too. The audit log shows the addresses of the clients behind it.
+- { name: TRUSTED_PROXIES, value: {{ .Values.clusterNetwork | quote }} }
+{{- end }}
+{{ include "service" (dict "root" . "name" "api" "http" true "env" (include "api-env" .) "folders" (dict "videos" true) "resources" .Values.resources.api) }}
+
+{{- define "centre-env" -}}
+{{ include "postgres-client" (dict "role" "cctv_centre" "key" "CENTRE_DB_PASSWORD") }}
+{{ include "nats-client" (dict "user" "centre" "key" "NATS_CENTRE_PASSWORD") }}
+{{ include "secret" (list "EXCHANGE_SECRET" "EXCHANGE_SECRET") }}
+{{- end }}
+{{ include "service" (dict "root" . "name" "centre" "alone" true "env" (include "centre-env" .)) }}
+{{- if .Values.centre.open }}
+---
+# Where the sites connect to. This traffic is encrypted, and both sides show certificates.
+apiVersion: v1
+kind: Service
+metadata:
+  name: centre-sites
+  labels: {{- include "labels" (dict "root" . "name" "centre") | nindent 4 }}
+spec:
+  type: LoadBalancer
+  selector: {{- include "selector" (dict "root" . "name" "centre") | nindent 4 }}
+  ports: [{ name: sites, port: 8483, targetPort: 4443 }]
+{{- end }}
+
+{{- define "uplink-env" -}}
+{{ include "postgres-client" (dict "role" "cctv_uplink" "key" "UPLINK_DB_PASSWORD") }}
+{{ include "nats-client" (dict "user" "uplink" "key" "NATS_UPLINK_PASSWORD") }}
+{{ include "clickhouse-client" . }}
+{{ include "secret" (list "EXCHANGE_SECRET" "EXCHANGE_SECRET") }}
+{{- end }}
+{{ include "service" (dict "root" . "name" "uplink" "alone" true "env" (include "uplink-env" .)) }}

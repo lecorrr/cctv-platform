@@ -1,4 +1,4 @@
-# For Docker Compose. In Kubernetes the chart has its own, which finds the pods; the rules and the dashboard are the same.
+# For Docker Compose and for Kubernetes, where the services have the same names.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s

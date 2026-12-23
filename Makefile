@@ -7,6 +7,7 @@ CENTRE := docker compose --env-file .env.centre
 VENDOR := docker run --rm --interactive --network none --user "$$(id -u):$$(id -g)" --volume "$(CURDIR)/.vendor:/vendor" --workdir /vendor cctv-platform-vendor
 OURS := label=com.docker.compose.project
 TEST_COMPOSE := docker compose --file test/compose.yaml
+HELM := go run helm.sh/helm/v4/cmd/helm@v4.3.3
 PROMETHEUS := $(shell sed -n 's|.* image: \(prom/prometheus:.*\)|\1|p' compose.yaml)
 PROMTOOL := docker run --rm --network none --entrypoint promtool
 
@@ -155,8 +156,8 @@ remove:
 	docker volume ls --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker volume rm
 	docker network ls --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker network rm
 
-.PHONY: check lint lint-contracts breaking test test-alarms test-integration generate bench
-check: lint lint-contracts test test-alarms ## lint and run the tests that need no databases
+.PHONY: check lint lint-contracts breaking test test-alarms test-chart test-integration generate bench
+check: lint lint-contracts test test-alarms test-chart ## lint and run the tests that need no databases
 
 lint: ## lint the code
 	$(GOLANGCI) run
@@ -174,6 +175,10 @@ test: ## run the tests that need no databases
 test-alarms: ## check the alarms against made-up metrics
 	$(PROMTOOL) --volume "$(CURDIR)/deploy/monitoring:/etc/prometheus:ro" --workdir /etc/prometheus $(PROMETHEUS) check config prometheus.yml
 	$(PROMTOOL) --volume "$(CURDIR)/deploy/monitoring:/etc/prometheus:ro" --workdir /etc/prometheus $(PROMETHEUS) test rules rules_test.yml
+
+test-chart: ## check the Helm chart, and that it says the same as compose.yaml
+	$(HELM) lint --strict deploy/chart
+	HELM="$(HELM)" go test -count 1 -run 'Chart|Secret|Pod' ./deploy
 
 test-integration: ## run all tests against real databases in containers
 	$(TEST_COMPOSE) up --detach --wait

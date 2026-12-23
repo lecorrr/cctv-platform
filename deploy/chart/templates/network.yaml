@@ -1,0 +1,88 @@
+# Who may talk to whom. Everything else is refused, in both directions: a program that somebody has broken into reaches
+# only what it needs for its own work. In Docker Compose the networks "backend", "edge", "cameras" and "outside" do this
+# less exactly.
+{{- $connections := fromYaml `
+postgres:
+  5432: [setup, toolbox, ingest, alerter, recorder, api, centre, uplink]
+nats:
+  4222: [setup, toolbox, ingest, indexer, alerter, recorder, api, centre, uplink]
+clickhouse:
+  9000: [setup, toolbox, indexer, api, uplink]
+qdrant:
+  6334: [setup, toolbox, indexer, api]
+mediamtx:
+  9996: [recorder, api]
+  9997: [recorder]
+  9998: [prometheus]
+prometheus:
+  9090: [toolbox, grafana]
+ingest:
+  8080: [ingress, camsim]
+  9090: [prometheus]
+api:
+  8080: [ingress]
+  9090: [prometheus]
+indexer:
+  9090: [prometheus]
+alerter:
+  9090: [prometheus]
+recorder:
+  9090: [prometheus]
+centre:
+  4443: [anybody]
+  9090: [prometheus]
+uplink:
+  9090: [prometheus]
+camsim:
+  8090: [toolbox, demo-cameras]
+demo-cameras:
+  8554: [mediamtx]
+setup: {}
+toolbox: {}
+grafana: {}
+` }}
+{{- /* Recorded cameras, a centre and ONVIF cameras are outside of the cluster, at any address. */ -}}
+{{- $outside := list "mediamtx" "uplink" "toolbox" }}
+{{- $demo := list "camsim" "demo-cameras" }}
+{{- range $server, $ports := $connections }}
+{{- if or $.Values.demo.enabled (not (has $server $demo)) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $server }}
+  labels: {{- include "labels" (dict "root" $ "name" $server) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "selector" (dict "root" $ "name" $server) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- range $port, $clients := $ports }}
+    - ports: [{ port: {{ $port }} }]
+      {{- if not (has "anybody" $clients) }}
+      from:
+        {{- range $clients }}
+        {{- if eq . "ingress" }}
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ $.Values.ingressNamespace }} } }
+        {{- else }}
+        - podSelector: { matchLabels: { app.kubernetes.io/name: {{ . }} } }
+        {{- end }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  egress:
+    - ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+      to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+    {{- range $other, $otherPorts := $connections }}
+    {{- range $port, $clients := $otherPorts }}
+    {{- if has $server $clients }}
+    - ports: [{ port: {{ $port }} }]
+      to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: {{ $other }} } } }]
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if has $server $outside }}
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [{{ $.Values.clusterNetwork }}] } }]
+    {{- end }}
+{{- end }}
+{{- end }}

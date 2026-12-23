@@ -1,0 +1,23 @@
+# Creates or updates the databases. Every revision has a job of its own, because a job cannot be changed: Helm removes
+# the last one, also when it rolls back.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: setup-{{ .Release.Revision }}
+  labels: {{- include "labels" (dict "root" . "name" "setup") | nindent 4 }}
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: {{- include "selector" (dict "root" . "name" "setup") | nindent 8 }}
+    spec:
+      {{- include "pod" 65532 | nindent 6 }}
+      restartPolicy: OnFailure
+      containers:
+        - name: setup
+          image: {{ include "platform-image" . }}
+          command: ["cctvctl", "setup", "-wait", "10m"]
+          env:
+            {{- include "administrator" . | nindent 12 }}
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.service | nindent 12 }}

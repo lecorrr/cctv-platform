@@ -1,0 +1,79 @@
+{{- if .Values.demo.enabled }}
+{{- $camsim := dict "root" . "name" "camsim" }}
+{{- $cameras := dict "root" . "name" "demo-cameras" }}
+# The made-up site: camsim reports vehicles as a device does and answers as ONVIF cameras do, and demo-cameras is
+# the video side of these cameras.
+apiVersion: v1
+kind: Service
+metadata:
+  name: camsim
+  labels: {{- include "labels" $camsim | nindent 4 }}
+spec:
+  selector: {{- include "selector" $camsim | nindent 4 }}
+  ports: [{ name: onvif, port: 8090 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: camsim
+  labels: {{- include "labels" $camsim | nindent 4 }}
+spec:
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "selector" $camsim | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "selector" $camsim | nindent 8 }}
+    spec:
+      {{- include "pod" 65532 | nindent 6 }}
+      containers:
+        - name: camsim
+          image: {{ include "platform-image" . }}
+          command: [camsim]
+          env:
+            - { name: INGEST_URL, value: "http://ingest:8080" }
+            {{- include "secret" (list "DEVICE_KEY" "DEMO_DEVICE_KEY") | nindent 12 }}
+            - { name: CAMERAS, value: {{ .Values.demo.cameras | quote }} }
+            - { name: RATE, value: {{ .Values.demo.rate | quote }} }
+            {{- include "secret" (list "CAMERA_PASSWORD" "DEMO_CAMERA_PASSWORD") | nindent 12 }}
+            - { name: RTSP_HOST, value: "demo-cameras:8554" }
+          readinessProbe: { httpGet: { path: /readyz, port: 9090 }, periodSeconds: 5, timeoutSeconds: 5 }
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.service | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-cameras
+  labels: {{- include "labels" $cameras | nindent 4 }}
+spec:
+  selector: {{- include "selector" $cameras | nindent 4 }}
+  ports: [{ name: rtsp, port: 8554 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-cameras
+  labels: {{- include "labels" $cameras | nindent 4 }}
+spec:
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "selector" $cameras | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "selector" $cameras | nindent 8 }}
+    spec:
+      {{- include "pod" 65532 | nindent 6 }}
+      containers:
+        - name: demo-cameras
+          image: {{ .Values.registry }}{{ .Values.images.demoCameras }}
+          env:
+            {{- include "secret" (list "MTX_AUTHINTERNALUSERS_1_PASS" "DEMO_CAMERA_PASSWORD") | nindent 12 }}
+          {{- include "probes" (dict "tries" 60 "check" "tcpSocket: { port: 8554 }") | nindent 10 }}
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.demoCameras | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /mediamtx.yml, subPath: demo-cameras.yml }
+      volumes:
+        - { name: config, configMap: { name: demo-cameras } }
+{{- end }}

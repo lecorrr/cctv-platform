@@ -1,0 +1,85 @@
+# The settings of one installation. There are no passwords here: they are in the secret "cctv-secrets", which
+# deploy/bundle/install.sh makes from the same list as .env, see .env.example.
+
+# In front of every image, such as registry.local:5000/ for a registry of your own. A server that got its images from the
+# bundle has them already.
+registry: ""
+# Of the platform's own image. Empty for the version of the chart.
+version: ""
+
+# The name under which operators and devices reach the platform, over HTTPS. Empty for no ingress.
+host: ""
+# A secret with tls.crt and tls.key for that name. Without one the ingress controller shows a certificate of its own,
+# which no client trusts.
+tlsSecret: ""
+
+# Let other installations join this one as their centre. This opens port 8483 of the server.
+centre:
+  open: false
+
+# How much disk space the stream of detections may take, in bytes.
+detectionsMaxBytes: 10737418240
+# How long the video of the cameras is kept. The videos of alerts are kept apart from it and stay.
+recordingsMaxAge: 24h
+timeZone: Europe/Kyiv
+
+# A folder of the server for the backups, on another disk or on a mounted network share. It belongs to the user 65532.
+# Empty for a volume on the same disk, which is good for trying it out and for nothing else.
+backupFolder: ""
+
+# The dashboard with the metrics. NOTES.txt says how to open it.
+grafana: true
+
+# The addresses of the pods. What may talk to the world outside still may not talk to them, except where a rule says so.
+clusterNetwork: 10.42.0.0/16
+# Where the ingress controller runs.
+ingressNamespace: kube-system
+
+storage:
+  # Empty for the default class of the cluster. With k3s that is a folder on the disk of the server, and then the sizes
+  # are not checked: the alarm DiskFills watches the disk.
+  class: ""
+  postgres: 20Gi
+  nats: 20Gi
+  clickhouse: 100Gi
+  qdrant: 100Gi
+  recordings: 500Gi
+  videos: 200Gi
+  work: 100Gi
+  backups: 200Gi
+  prometheus: 5Gi
+
+# What each pod gets at least, and the memory that it cannot exceed.
+resources:
+  service: { cpu: 25m, memory: 32Mi, limit: 256Mi }
+  # Checking a password takes 64 MB, up to four at a time.
+  api: { cpu: 50m, memory: 128Mi, limit: 512Mi }
+  postgres: { cpu: 100m, memory: 128Mi, limit: 512Mi }
+  nats: { cpu: 50m, memory: 64Mi, limit: 256Mi }
+  clickhouse: { cpu: 200m, memory: 512Mi, limit: 2Gi }
+  qdrant: { cpu: 100m, memory: 256Mi, limit: 1Gi }
+  mediamtx: { cpu: 100m, memory: 64Mi, limit: 512Mi }
+  prometheus: { cpu: 50m, memory: 128Mi, limit: 512Mi }
+  grafana: { cpu: 25m, memory: 128Mi, limit: 768Mi }
+  # Its index of the backups grows with them.
+  restic: { cpu: 25m, memory: 32Mi, limit: 1Gi }
+  demoCameras: { cpu: 100m, memory: 64Mi, limit: 1Gi }
+
+# The made-up site for trying it out. "cctv demo" sets this.
+demo:
+  enabled: false
+  cameras: ""
+  rate: 20
+
+# The same as in compose.yaml. "make test-chart" compares them.
+images:
+  platform: cctv-platform
+  postgres: postgres:18.7-alpine
+  nats: nats:2.15.4-alpine
+  clickhouse: clickhouse/clickhouse-server:26.8-alpine
+  qdrant: qdrant/qdrant:v1.21.0
+  mediamtx: bluenviron/mediamtx:1.22.1
+  prometheus: prom/prometheus:v3.17.0
+  grafana: grafana/grafana:13.4.1
+  restic: restic/restic:0.20.0
+  demoCameras: bluenviron/mediamtx:1.22.1-ffmpeg

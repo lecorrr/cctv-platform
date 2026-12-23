@@ -1,0 +1,17 @@
+The platform {{ include "version" . }} is installed in the namespace {{ .Release.Namespace }}.
+
+{{- if .Values.host }}
+Operators and devices reach it at https://{{ .Values.host }}
+{{- else }}
+Nothing outside of this server reaches it: "host" is not set.
+{{- end }}
+
+How it is doing, and what else there is:
+  kubectl exec -n {{ .Release.Namespace }} -it deploy/toolbox -c ctl -- cctvctl status
+  kubectl exec -n {{ .Release.Namespace }} -it deploy/toolbox -c ctl -- cctvctl
+{{- if .Values.grafana }}
+
+The dashboard is at http://127.0.0.1:8484 after
+  kubectl port-forward -n {{ .Release.Namespace }} service/grafana 8484:3000
+The user is admin, and the password is GRAFANA_PASSWORD in the secret cctv-secrets.
+{{- end }}

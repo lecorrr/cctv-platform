@@ -1,0 +1,46 @@
+{{- $me := dict "root" . "name" "mediamtx" }}
+# Receives and records the video of the cameras. The recorder tells it over the control API which ones there are.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mediamtx
+  labels: {{- include "labels" $me | nindent 4 }}
+spec:
+  selector: {{- include "selector" $me | nindent 4 }}
+  ports:
+    - { name: control, port: 9997 }
+    - { name: playback, port: 9996 }
+    - { name: metrics, port: 9998 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mediamtx
+  labels: {{- include "labels" $me | nindent 4 }}
+spec:
+  # Two at a time would record every camera twice, into the same folder.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "selector" $me | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "selector" $me | nindent 8 }}
+      annotations: {{- include "checksum" (.Files.Get "files/recorder.yml") | nindent 8 }}
+    spec:
+      {{- include "pod" 65532 | nindent 6 }}
+      containers:
+        - name: mediamtx
+          image: {{ .Values.registry }}{{ .Values.images.mediamtx }}
+          env:
+            {{- include "secret" (list "MTX_AUTHINTERNALUSERS_0_PASS" "MEDIA_RECORDER_PASSWORD") | nindent 12 }}
+            {{- include "secret" (list "MTX_AUTHINTERNALUSERS_1_PASS" "MEDIA_API_PASSWORD") | nindent 12 }}
+            - { name: MTX_PATHDEFAULTS_RECORDDELETEAFTER, value: {{ .Values.recordingsMaxAge | quote }} }
+          {{- include "probes" (dict "tries" 30 "check" "tcpSocket: { port: 9997 }") | nindent 10 }}
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.mediamtx | nindent 12 }}
+          volumeMounts:
+            - { name: recordings, mountPath: /recordings }
+            - { name: config, mountPath: /mediamtx.yml, subPath: recorder.yml }
+      volumes:
+        - { name: recordings, persistentVolumeClaim: { claimName: recordings } }
+        - { name: config, configMap: { name: mediamtx } }

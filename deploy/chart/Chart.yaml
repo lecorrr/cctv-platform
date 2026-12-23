@@ -1,0 +1,9 @@
+apiVersion: v2
+name: cctv-platform
+description: Video surveillance and vehicle search for one site, or for a centre of several sites
+type: application
+# The version of the platform. "make bundle" writes the version of the commit into both.
+version: 0.5.0
+appVersion: v0.5.0
+# Everything here is of API groups that are stable, so a newer cluster is no reason to change the chart.
+kubeVersion: ">= 1.30.0-0"

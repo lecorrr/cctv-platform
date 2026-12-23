@@ -1,0 +1,22 @@
+# The files are the ones that Docker Compose uses, see the folder "files".
+{{- $files := dict
+  "nats" (list "nats.conf")
+  "clickhouse" (list "small.xml")
+  "mediamtx" (list "recorder.yml")
+  "prometheus" (list "prometheus.yml" "rules.yml")
+  "grafana" (list "grafana.ini" "datasource.yml" "dashboards.yml" "site.json")
+  "postgres-scripts" (list "postgres/dump.sh" "postgres/load.sh" "postgres/inventory.sh")
+}}
+{{- if .Values.demo.enabled }}{{ $_ := set $files "demo-cameras" (list "demo-cameras.yml") }}{{ end }}
+{{- range $name, $list := $files }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "labels" (dict "root" $ "name" $name) | nindent 4 }}
+data:
+  {{- range $list }}
+  {{ base . }}: | {{- $.Files.Get (printf "files/%s" .) | required (printf "the chart lacks files/%s" .) | nindent 4 }}
+  {{- end }}
+{{- end }}

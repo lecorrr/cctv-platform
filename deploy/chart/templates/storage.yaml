@@ -1,0 +1,45 @@
+# Of the volumes that several pods use. The databases have their own.
+{{- $volumes := list "recordings" "videos" "work" }}
+{{- if not .Values.backupFolder }}{{ $volumes = append $volumes "backups" }}{{ end }}
+{{- range $volumes }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ . }}
+  labels: {{- include "labels" (dict "root" $ "name" .) | nindent 4 }}
+  annotations:
+    # They stay when the chart is removed. The databases' volumes do that by themselves.
+    helm.sh/resource-policy: keep
+spec:
+  {{- include "claim" (dict "root" $ "name" .) | nindent 2 }}
+{{- end }}
+{{- with .Values.backupFolder }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "backups" $ }}
+  labels: {{- include "labels" (dict "root" $ "name" "backups") | nindent 4 }}
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: {{ $.Release.Namespace }}-{{ include "backups" $ }}
+  resources: { requests: { storage: {{ $.Values.storage.backups }} } }
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $.Release.Namespace }}-{{ include "backups" $ }}
+  labels: {{- include "labels" (dict "root" $ "name" "backups") | nindent 4 }}
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [ReadWriteOnce]
+  capacity: { storage: {{ $.Values.storage.backups }} }
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: { namespace: {{ $.Release.Namespace }}, name: {{ include "backups" $ }} }
+  # It has to exist: a network share that is not mounted must not turn into a folder on the disk that it is meant to replace.
+  hostPath: { path: {{ . }}, type: Directory }
+{{- end }}

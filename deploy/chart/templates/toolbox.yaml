@@ -1,0 +1,74 @@
+{{- $me := dict "root" . "name" "toolbox" }}
+# Where the administrator's commands run: "kubectl exec -it deploy/toolbox -c ctl -- cctvctl status". The other two
+# containers are for deploy/backup.sh and deploy/restore.sh. No service talks to this pod, and it listens to nothing.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: toolbox
+  labels: {{- include "labels" $me | nindent 4 }}
+spec:
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "selector" $me | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "selector" $me | nindent 8 }}
+      annotations: {{- include "checksum" (.Files.Glob "files/postgres/*").AsConfig | nindent 8 }}
+    spec:
+      {{- include "pod" 65532 | nindent 6 }}
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: ctl
+          image: {{ include "platform-image" . }}
+          command: ["cctvctl", "idle"]
+          env:
+            {{- include "administrator" . | nindent 12 }}
+            {{- include "secret" (list "CAMERA_SECRET" "CAMERA_SECRET") | nindent 12 }}
+            {{- include "secret" (list "EXCHANGE_SECRET" "EXCHANGE_SECRET") | nindent 12 }}
+            - { name: VIDEO_FOLDER, value: /videos }
+            - { name: WORK_FOLDER, value: /work }
+            - { name: PROMETHEUS_URL, value: "http://prometheus:9090" }
+            - { name: TZ, value: {{ .Values.timeZone }} }
+            {{- if .Values.demo.enabled }}
+            - { name: DEMO_CAMERA_HOST, value: "camsim:8090" }
+            {{- include "secret" (list "DEMO_CAMERA_PASSWORD" "DEMO_CAMERA_PASSWORD") | nindent 12 }}
+            {{- end }}
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.service | nindent 12 }}
+          volumeMounts:
+            - { name: videos, mountPath: /videos, readOnly: true }
+            - { name: work, mountPath: /work }
+        - name: postgres-client
+          image: {{ .Values.registry }}{{ .Values.images.postgres }}
+          command: {{- include "wait-for-orders" . | nindent 12 }}
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGUSER, value: cctv_owner }
+            {{- include "secret" (list "PGPASSWORD" "POSTGRES_PASSWORD") | nindent 12 }}
+            - { name: PGDATABASE, value: cctv }
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.service | nindent 12 }}
+          volumeMounts:
+            - { name: work, mountPath: /work }
+            - { name: scripts, mountPath: /scripts }
+        - name: restic
+          image: {{ .Values.registry }}{{ .Values.images.restic }}
+          command: {{- include "wait-for-orders" . | nindent 12 }}
+          env:
+            - { name: RESTIC_REPOSITORY, value: /backups }
+            {{- include "secret" (list "RESTIC_PASSWORD" "BACKUP_PASSWORD") | nindent 12 }}
+            - { name: RESTIC_CACHE_DIR, value: /tmp }
+            - { name: TZ, value: {{ .Values.timeZone }} }
+          securityContext: {{- include "locked" . | nindent 12 }}
+          resources: {{- include "resources" .Values.resources.restic | nindent 12 }}
+          volumeMounts:
+            - { name: backups, mountPath: /backups }
+            - { name: work, mountPath: /work }
+            - { name: videos, mountPath: /videos }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: videos, persistentVolumeClaim: { claimName: videos } }
+        - { name: work, persistentVolumeClaim: { claimName: work } }
+        - { name: backups, persistentVolumeClaim: { claimName: {{ include "backups" . }} } }
+        - { name: scripts, configMap: { name: postgres-scripts } }
+        - { name: tmp, emptyDir: {} }
