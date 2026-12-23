@@ -24,10 +24,11 @@ type Package struct {
 	err      error
 }
 
-// New puts all files into one folder.
+// New puts all files into one folder. They get the time without its fraction, because an archive has none: rounded up,
+// the files would be from the future, and tar complains about each of them.
 func New(w io.Writer, folder string, at time.Time) *Package {
 	gz := gzip.NewWriter(w)
-	return &Package{folder: folder, at: at, gz: gz, tar: tar.NewWriter(gz)}
+	return &Package{folder: folder, at: at.Truncate(time.Second), gz: gz, tar: tar.NewWriter(gz)}
 }
 
 // Add writes one file. What was written before an error is kept.

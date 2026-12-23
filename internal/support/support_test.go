@@ -52,6 +52,19 @@ func TestAPartThatFailsDoesNotStopTheOthers(t *testing.T) {
 	assert.Len(t, p.Problems(), 2)
 }
 
+func TestNoFileIsFromTheFuture(t *testing.T) {
+	at := time.Date(2026, 12, 23, 4, 0, 0, 900_000_000, time.UTC)
+	var archive bytes.Buffer
+	p := support.New(&archive, "platform", at)
+	p.Add("good.txt", func(w io.Writer) error { _, err := io.WriteString(w, "good"); return err })
+	require.NoError(t, p.Close())
+	gz, err := gzip.NewReader(&archive)
+	require.NoError(t, err)
+	file, err := tar.NewReader(gz).Next()
+	require.NoError(t, err)
+	assert.False(t, file.ModTime.After(at), "%s", file.ModTime)
+}
+
 type full struct{}
 
 func (full) Write([]byte) (int, error) { return 0, errors.New("no space left") }

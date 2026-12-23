@@ -59,8 +59,10 @@ problem() { problems="$problems  - $1
 "; }
 [ "$(uname -m)" = x86_64 ] || problem "The images are for x86_64, and this is $(uname -m)."
 [ "$(awk '/^MemTotal/ { print int($2 / 1024) }' /proc/meminfo)" -ge 7000 ] || problem "It has less than 8 GB of memory."
-[ "$(df --output=avail --block-size=G /var/lib | tail -n 1 | tr -dc 0-9)" -ge 20 ] ||
-    problem "Less than 20 GB are free in /var/lib, and the videos come on top of that."
+# An update only brings new images. The disk of a server that has been running for a while is full of video on purpose.
+room=20
+[ ! -e "$etc/vendor.pub" ] || room=5
+[ "$(df --output=avail --block-size=G /var/lib | tail -n 1 | tr -dc 0-9)" -ge "$room" ] || problem "Less than $room GB are free in /var/lib."
 if [ -n "$bring_kubernetes" ]; then
     [ "$(id -u)" = 0 ] || problem "This has to run as root."
     command -v systemctl > /dev/null || problem "There is no systemd."
