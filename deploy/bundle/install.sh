@@ -39,6 +39,9 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+case "$(openssl version 2> /dev/null)" in
+    "" | "OpenSSL 0."* | "OpenSSL 1."*) fail "This needs OpenSSL 3, and here is: $(openssl version 2>&1 || true)" ;;
+esac
 # Whose bundle is it? The key in it proves nothing, so the first time a person compares it, and later the server knows it.
 key_of() { openssl pkey -pubin -in "$1" -outform DER | sha256sum | cut -c 1-32; }
 openssl pkeyutl -verify -pubin -inkey vendor.pub -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig > /dev/null 2>&1 ||
@@ -66,6 +69,13 @@ if [ -n "$bring_kubernetes" ]; then
         problem "There is no default route. One to nowhere is enough: ip route add default dev INTERFACE, and the same in the network settings, for the next start."
     [ "$(getenforce 2> /dev/null || true)" != Enforcing ] || rpm --query k3s-selinux > /dev/null 2>&1 ||
         problem "SELinux is on, and it needs the package k3s-selinux, which is not in this bundle: https://docs.k3s.io/installation/airgap"
+    # The networks of the pods and of the services. Without them nothing in the cluster reaches anything else.
+    if ufw status 2> /dev/null | grep -q "^Status: active" && ! ufw status | grep -q 10.42.0.0/16; then
+        problem "The firewall is on. Allow the cluster: ufw allow from 10.42.0.0/16 to any && ufw allow from 10.43.0.0/16 to any"
+    fi
+    if firewall-cmd --state > /dev/null 2>&1 && ! firewall-cmd --zone=trusted --list-sources | grep -q 10.42.0.0/16; then
+        problem "The firewall is on. Allow the cluster: firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 --add-source=10.43.0.0/16 && firewall-cmd --reload"
+    fi
     if ! systemctl is-active --quiet k3s; then
         for port in 80 443 6443; do
             [ -z "$(ss --no-header --listening --tcp "sport = :$port")" ] || problem "Something listens on port $port already."

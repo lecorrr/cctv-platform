@@ -54,19 +54,20 @@ to it, both over HTTPS.
 
 A cluster that is there already works too, if its registry has the images: `./install.sh --existing-cluster`.
 
-## People and devices
-
-```bash
-sudo cctv user add -login petro -role analyst -groups North
-```
-
-It asks for a password. The roles are operator, analyst, supervisor and auditor, and the groups are those of the cameras.
+## Devices and people
 
 ```bash
 sudo cctv device add -name 'gate server' -camera 'Gate 1=North' -camera 'Gate 2=North'
 ```
 
-It prints the key of the device, which reports detections with it, and the ids of its cameras.
+It prints the key of the device, which reports detections with it, and the ids of its cameras. `North` is a group of
+cameras, and users see the cameras of their groups:
+
+```bash
+sudo cctv user add -login petro -role analyst -groups North
+```
+
+It asks for a password. The roles are operator, analyst, supervisor and auditor.
 
 ### Connecting a camera
 
