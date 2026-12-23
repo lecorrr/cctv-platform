@@ -2,18 +2,21 @@
 # Registers the made-up site once, starts the simulator and connects its cameras.
 set -eu
 cd "$(dirname "$0")/.."
-if ! grep -q '^DEMO_DEVICE_KEY=' .env; then
-    settings=$(docker compose run --rm --no-TTY ctl demo)
-    case "$settings" in
-        DEMO_DEVICE_KEY=*) printf '%s\n' "$settings" >> .env ;;
-        *) echo "unexpected answer: $settings" >&2; exit 1 ;;
+. deploy/platform.sh
+if ! grep -q '^DEMO_DEVICE_KEY=' "$settings"; then
+    made=$(run ctl demo < /dev/null)
+    case "$made" in
+        DEMO_DEVICE_KEY=*) printf '%s\n' "$made" >> "$settings" ;;
+        *) fail "unexpected answer: $made" ;;
     esac
 fi
-docker compose --profile demo up --detach --wait camsim demo-cameras
-docker compose --progress quiet run --rm --no-TTY ctl demo video < /dev/null
+start_demo
+run ctl demo video < /dev/null
+echo
+echo "The simulator reports 20 vehicles a second from 12 cameras, and four of them have video."
+[ "$platform" = compose ] || exit 0
 cat <<'TEXT'
-
-The simulator reports 20 vehicles a second from 12 cameras, and four of them have video. Next:
+Next:
 
   make alerts                          live alerts, as the supervisor olena
   LOGIN=andrii make alerts             the same as an operator who has the Bridge cameras only

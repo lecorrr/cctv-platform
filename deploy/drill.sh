@@ -3,16 +3,16 @@
 # for each case. At the end every detection must have arrived everywhere.
 set -eu
 cd "$(dirname "$0")/.."
+. deploy/platform.sh
 
-compose() { docker compose --profile demo --progress quiet "$@"; }
-opcli() { compose run --rm --no-TTY opcli "$@" < /dev/null 2>&1; }
-status() { compose run --rm --no-TTY ctl status < /dev/null 2> /dev/null; }
+opcli() { run opcli "$@" < /dev/null 2>&1; }
+status() { run ctl status < /dev/null 2> /dev/null; }
 
 search() { opcli search -reason "drill: does the search answer"; }
 alert() { opcli alerts -count 1 -wait 20s; }
 cameras() { opcli cameras; }
 recorded() { cameras | awk '/recording/ { n++ } END { print n + 0, "recorded" }'; }
-videos() { compose run --rm --no-TTY ctl videos verify < /dev/null 2>&1; }
+videos() { run ctl videos verify < /dev/null 2>&1; }
 package() {
     package=$(HOURS=1 deploy/support.sh 2> /dev/null | sed -n 's/^saved \([^,]*\),.*/\1/p')
     [ -s "$package" ] && rm "$package" && echo "$package"
@@ -44,69 +44,76 @@ expect() {
     done
 }
 
+# balance says how many detections more than the stream the two databases have, when nothing is under way. They may have
+# more, because the stream forgets after three days and is not part of a backup. What must not change is how many.
+balance() {
+    status | awk '
+        NR <= 5 { count[NR] = $1 }
+        NR <= 5 && /wait/ && !/(, |^)0 wait/ { late = 1 }
+        END { print (late || count[5] != 0 ? "not settled" : (count[2] - count[1]) " and " (count[3] - count[1])) }'
+}
+
 # Also after a failed check, nothing stays switched off.
-trap 'compose up --detach --wait' EXIT
+trap start_services EXIT
 trap 'exit 130' INT TERM
 
 echo "This takes about three minutes."
+stop camsim
+expect "everything has arrived before it begins" "^-?[0-9]" balance
+baseline=$(balance)
+start camsim
 echo "ClickHouse is away"
-compose stop clickhouse
+stop clickhouse
 expect "searches say that a database is not available" "^opcli: 503" search
 expect "reports are still stored" "^from" stream_grows
 expect "alerts still come" "high|normal" alert
-compose up --detach --wait clickhouse
+start clickhouse
 expect "searches answer again" "detections" search
 
 echo "Qdrant is away"
-compose stop qdrant
+stop qdrant
 expect "searches still answer" "detections" search
 expect "alerts still come" "high|normal" alert
-compose up --detach --wait qdrant
+start qdrant
 
 echo "PostgreSQL is away"
-compose stop postgres
+stop postgres
 expect "the API says that a database is not available" "503" search
 expect "reports are still stored" "^from" stream_grows
 expect "a package for the vendor can still be made" "^support-" package
-compose up --detach --wait postgres
+start postgres
 expect "alerts come again" "high|normal" alert
 
 echo "NATS is away"
-compose stop nats
+stop nats
 expect "searches still answer" "detections" search
-compose up --detach --wait nats
+start nats
 expect "reports are stored again" "^from" stream_grows
 expect "alerts come again" "high|normal" alert
 
 echo "The recording server is away"
-compose stop mediamtx
+stop mediamtx
 expect "alerts still come" "high|normal" alert
 expect "the cameras show as not recorded" "offline" cameras
-compose up --detach --wait mediamtx
+start mediamtx
 expect "all four are recorded again" "^4 recorded" recorded
 
 echo "The cameras are away"
-compose stop demo-cameras
+stop demo-cameras
 expect "they show as not recorded" "offline" cameras
 expect "alerts still come" "high|normal" alert
-compose up --detach --wait demo-cameras
+start demo-cameras
 expect "all four are recorded again" "^4 recorded" recorded
 
 echo "The power fails"
-compose kill
-compose up --detach --wait
+cut_the_power
+start_services
 expect "reports are stored again" "^from" stream_grows
 expect "alerts come again" "high|normal" alert
 expect "all four cameras are recorded again" "^4 recorded" recorded
 
 echo "The traffic stops"
-compose stop camsim
-complete() {
-    status | awk '
-        { count[NR] = $1 }
-        NR <= 5 && /wait/ && !/(, |^)0 wait/ { late = 1 }
-        END { print (count[1] == count[2] && count[2] == count[3] && !late && count[5] == 0 ? "complete" : "incomplete") }'
-}
-expect "every detection arrived in ClickHouse and in Qdrant, and none became a dead letter" "^complete" complete
+stop camsim
+expect "every detection arrived in ClickHouse and in Qdrant, and none became a dead letter" "^$baseline\$" balance
 expect "the videos of the alerts are as they were stored" "as they were stored" videos
 status

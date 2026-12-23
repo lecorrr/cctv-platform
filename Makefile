@@ -30,6 +30,7 @@ help: ## show this list
 .PHONY: centre centre-alerts centre-search centre-sites centre-drill centre-destroy
 secrets: ## create .env with random passwords, or add what an update needs
 	@deploy/secrets.sh
+	@[ ! -e .env.centre ] || ENV_FILE=.env.centre PROJECT=cctv-centre deploy/secrets.sh
 
 # There is no vendor yet, so this machine becomes one. Only the public part of the key goes into the image.
 .vendor/licence.pub:
@@ -125,6 +126,8 @@ backups: ## list the backups
 	@$(RUN) --no-TTY restic snapshots --compact
 
 restore: ## put a backup in the place of what is here: SNAPSHOT=feedb18a, without it the newest
+	@[ -e .env ] || deploy/env-from-backup.sh
+	@$(MAKE) --no-print-directory image
 	@deploy/restore.sh
 
 backup-drill: ## lose the whole demo, get it back from its backup and compare

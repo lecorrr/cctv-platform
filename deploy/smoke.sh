@@ -4,14 +4,9 @@
 # goes to the vendor gives nobody away.
 set -eu
 cd "$(dirname "$0")/.."
+. deploy/platform.sh
 
-compose() { docker compose --profile demo --progress quiet "$@"; }
-opcli() { compose run --rm --no-TTY opcli "$@" < /dev/null; }
-
-fail() {
-    echo "$1" >&2
-    exit 1
-}
+opcli() { run opcli "$@" < /dev/null; }
 
 # The simulator meets a watched plate every few seconds.
 plate=$(opcli alerts -count 1 -wait 2m | awk '{ print $4 }')
@@ -35,20 +30,20 @@ told=$(opcli video -wait 3m 2>&1 > "$video") || fail "no video came: $told"
 from=$(echo "$told" | sed -n 's/^video from \([^ ]*\) to .*/\1/p')
 to=$(echo "$told" | sed -n 's/^video from .* to \([^ ]*\)$/\1/p')
 clocks() {
-    compose exec --no-TTY demo-cameras ffmpeg -loglevel error -i - \
+    inside demo-cameras ffmpeg -loglevel error -i - \
         -vf "crop=iw:8:0:ih-12,scale=40:1:flags=area,format=gray" -fps_mode vfr -f rawvideo - < "$video"
 }
-shown=$(clocks | compose run --rm --no-deps --no-TTY camsim camsim check-video -from "$from" -to "$to") ||
+shown=$(clocks | inside camsim camsim check-video -from "$from" -to "$to") ||
     fail "the video does not show what it should"
 echo "video:  $(echo "$told" | grep 'first seen'), $shown"
 
-intact=$(compose run --rm --no-TTY ctl videos verify < /dev/null) || fail "the videos are not as they were stored: $intact"
+intact=$(run ctl videos verify < /dev/null) || fail "the videos are not as they were stored: $intact"
 echo "        $intact"
 
 intact=$(export LOGIN=iryna && opcli audit | grep "the chain is intact") || fail "the audit log is not intact"
 echo "audit:  $intact"
 
-prometheus() { compose exec --no-TTY prometheus "$@" < /dev/null; }
+prometheus() { inside prometheus "$@" < /dev/null; }
 away=$(prometheus promtool query instant http://127.0.0.1:9090 'up == 0 or absent(up)')
 [ -z "$away" ] || fail "Prometheus does not reach: $away"
 broken=$(prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rules | grep -o '"lastError":"[^"]*"' | head -n 1) || true
