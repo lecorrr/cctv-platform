@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks the running demo from the outside: an alert arrives, its vehicle is found although one character of the
-# plate is wrong, a video shows the moment of its alert, and the audit log is intact.
+# plate is wrong, a video shows the moment of its alert, the audit log is intact, the metrics are collected, and what
+# goes to the vendor gives nobody away.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -28,7 +29,8 @@ echo "search: $wrong finds $(echo "$found" | head -n 1)"
 
 # The simulator draws the time into its pictures, in binary along the lower edge. Here it is read back from the video.
 video=$(mktemp)
-trap 'rm -f "$video"' EXIT
+unpacked=$(mktemp -d)
+trap 'rm -rf "$video" "$unpacked"' EXIT
 told=$(opcli video -wait 3m 2>&1 > "$video") || fail "no video came: $told"
 from=$(echo "$told" | sed -n 's/^video from \([^ ]*\) to .*/\1/p')
 to=$(echo "$told" | sed -n 's/^video from .* to \([^ ]*\)$/\1/p')
@@ -45,3 +47,18 @@ echo "        $intact"
 
 intact=$(export LOGIN=iryna && opcli audit | grep "the chain is intact") || fail "the audit log is not intact"
 echo "audit:  $intact"
+
+prometheus() { compose exec --no-TTY prometheus "$@" < /dev/null; }
+away=$(prometheus promtool query instant http://127.0.0.1:9090 'up == 0 or absent(up)')
+[ -z "$away" ] || fail "Prometheus does not reach: $away"
+broken=$(prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rules | grep -o '"lastError":"[^"]*"' | head -n 1) || true
+[ -z "$broken" ] || fail "a rule for an alarm does not work: $broken"
+echo "alarms: $(prometheus promtool query instant http://127.0.0.1:9090 'count(up)' | awk '{ print $3 }') programs are watched"
+
+package=$(HOURS=1 deploy/support.sh | sed -n 's/^saved \([^,]*\),.*/\1/p')
+tar -xzf "$package" -C "$unpacked" --strip-components 1
+rm "$package"
+grep -q "in ClickHouse" "$unpacked/platform/status.txt" || fail "the package for the vendor does not say how the platform is doing"
+given=$(grep -rnowE "[ABCEHIKMOPTX]{2}[0-9]{4}[ABCEHIKMOPTX]{2}|$wrong" "$unpacked" | head -n 3) || true
+[ -z "$given" ] || fail "the package for the vendor has plates in it: $given"
+echo "vendor: a package of $(find "$unpacked" -type f | wc -l) files without a plate in it"

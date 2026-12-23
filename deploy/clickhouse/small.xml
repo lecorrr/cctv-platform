@@ -12,4 +12,16 @@
     <trace_log remove="1"/>
     <query_thread_log remove="1"/>
     <processors_profile_log remove="1"/>
+    <query_log>
+        <ttl>event_date + INTERVAL 14 DAY DELETE</ttl>
+    </query_log>
+    <!-- Which plate somebody looked for belongs in the audit log and nowhere else. Here it is hidden in the log, in the
+         journal of queries and in error messages: every quoted text of capital letters and digits with a digit in it. -->
+    <query_masking_rules>
+        <rule>
+            <name>plates</name>
+            <regexp>'[%_A-ZА-ЯІЇЄҐ]*[0-9][%_0-9A-ZА-ЯІЇЄҐ]*'</regexp>
+            <replace>'***'</replace>
+        </rule>
+    </query_masking_rules>
 </clickhouse>

@@ -17,6 +17,8 @@ CUSTOMER ?= Demo site
 CAMERAS ?= 50
 UNTIL ?= $(shell date -d '+1 year' +%F)
 FEATURES ?= appearance-search,video,exchange
+HOURS ?= 6
+FILE ?=
 AGAINST ?= main
 
 .PHONY: help
@@ -24,7 +26,7 @@ help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: secrets image up demo alerts cameras discover video search audit licence smoke drill status logs ps down destroy
-.PHONY: monitoring
+.PHONY: monitoring support support-view support-close
 .PHONY: centre centre-alerts centre-search centre-sites centre-drill centre-destroy
 secrets: ## create .env with random passwords, or add what an update needs
 	@deploy/secrets.sh
@@ -105,6 +107,16 @@ status: ## compare the stream with the search databases, and show the alarms
 monitoring: ## start the dashboard with the metrics and the alarms
 	docker compose up --detach --wait grafana
 	@echo "http://$$(sed -n 's/^GRAFANA_BIND=//p' .env):8484, the user is admin and the password is GRAFANA_PASSWORD in .env"
+
+support: ## pack what the vendor needs to find a fault, without plates and passwords: HOURS=6
+	@HOURS=$(HOURS) deploy/support.sh
+
+support-view: ## be the vendor: show a support package with the dashboard of its site: FILE=support-....tar.gz
+	@deploy/support-view.sh '$(FILE)'
+
+support-close: ## remove what support-view has unpacked
+	docker compose --file deploy/support-view/compose.yaml down --volumes
+	rm -rf .support
 
 logs: ## follow the logs of the services
 	docker compose logs --follow --tail 50 ingest indexer alerter recorder api centre uplink mediamtx

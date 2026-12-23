@@ -3,6 +3,7 @@
 package clickhouse_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -220,4 +221,17 @@ func TestRetentionMatchesTheLongestSearch(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	assert.Equal(t, 3, tables)
+}
+
+func TestADiagnosisHasNoPlates(t *testing.T) {
+	store, _ := open(t)
+	require.NoError(t, store.Insert(t.Context(), []detection.Detection{seen(gate, time.Minute, "AA1234BB", "car", "red")}))
+	_, err := store.Search(t.Context(), all())
+	require.NoError(t, err)
+	found, err := store.Diagnose(t.Context())
+	require.NoError(t, err)
+	text, err := json.Marshal(found)
+	require.NoError(t, err)
+	assert.Contains(t, string(text), `"table":"detections","rows":1`)
+	assert.NotContains(t, string(text), "AA1234BB")
 }

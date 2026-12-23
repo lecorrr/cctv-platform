@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -437,4 +439,24 @@ func TestEachServiceHasOnlyItsRights(t *testing.T) {
 	assert.True(t, denied(err), "the API disables users: %v", err)
 	_, err = s.api.AddDevice(t.Context(), "api", "rogue", "key", nil, 10)
 	assert.True(t, denied(err), "the API adds devices: %v", err)
+}
+
+func TestADiagnosisNamesNobody(t *testing.T) {
+	s := newSite(t)
+	s.watch(t, "AA1234BB")
+	// PostgreSQL shows the last query of every connection to the owner.
+	conn, err := pgx.Connect(t.Context(), s.db.OwnerURL())
+	require.NoError(t, err)
+	defer conn.Close(t.Context())
+	_, err = conn.Exec(t.Context(), "SELECT 'AA1234BB'")
+	require.NoError(t, err)
+
+	found, err := s.owner.Diagnose(t.Context())
+	require.NoError(t, err)
+	text, err := json.Marshal(found)
+	require.NoError(t, err)
+	assert.Contains(t, string(text), "watch_entries")
+	for _, private := range []string{"AA1234BB", "olena", "gate server"} {
+		assert.NotContains(t, string(text), private)
+	}
 }

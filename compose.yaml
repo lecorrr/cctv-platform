@@ -54,6 +54,8 @@ x-qdrant: &qdrant-access
 services:
   postgres:
     image: postgres:18.7-alpine
+    # The log says which statement failed and not with which values, because plates and logins are among them.
+    command: ["postgres", "-c", "log_error_verbosity=terse", "-c", "log_min_error_statement=panic"]
     restart: unless-stopped
     mem_limit: 512m
     environment:
@@ -274,7 +276,7 @@ services:
     networks: [backend, outside]
 
   # Collects the metrics of the services and raises the alarms of deploy/monitoring/rules.yml. "cctvctl status" shows
-  # them.
+  # them, and the support package takes the history along.
   prometheus:
     image: prom/prometheus:v3.17.0
     command:

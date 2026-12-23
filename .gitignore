@@ -7,3 +7,5 @@
 *.out
 testdata/fuzz/
 /*.mp4
+/support-*.tar.gz
+/.support/

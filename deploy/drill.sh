@@ -13,6 +13,10 @@ alert() { opcli alerts -count 1 -wait 20s; }
 cameras() { opcli cameras; }
 recorded() { cameras | awk '/recording/ { n++ } END { print n + 0, "recorded" }'; }
 videos() { compose run --rm --no-TTY ctl videos verify < /dev/null 2>&1; }
+package() {
+    package=$(HOURS=1 deploy/support.sh 2> /dev/null | sed -n 's/^saved \([^,]*\),.*/\1/p')
+    [ -s "$package" ] && rm "$package" && echo "$package"
+}
 
 stream_grows() {
     before=$(status | awk 'NR == 1 { print $1 }')
@@ -63,6 +67,7 @@ echo "PostgreSQL is away"
 compose stop postgres
 expect "the API says that a database is not available" "503" search
 expect "reports are still stored" "^from" stream_grows
+expect "a package for the vendor can still be made" "^support-" package
 compose up --detach --wait postgres
 expect "alerts come again" "high|normal" alert
 
@@ -99,7 +104,7 @@ compose stop camsim
 complete() {
     status | awk '
         { count[NR] = $1 }
-        /wait/ && !/(, |^)0 wait/ { late = 1 }
+        NR <= 5 && /wait/ && !/(, |^)0 wait/ { late = 1 }
         END { print (count[1] == count[2] && count[2] == count[3] && !late && count[5] == 0 ? "complete" : "incomplete") }'
 }
 expect "every detection arrived in ClickHouse and in Qdrant, and none became a dead letter" "^complete" complete

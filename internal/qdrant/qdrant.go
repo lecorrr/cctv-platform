@@ -3,12 +3,14 @@ package qdrant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/qdrant/go-client/qdrant"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/lecorrr/cctv-platform/internal/detection"
 )
@@ -223,6 +225,15 @@ func (x *Index) Count(ctx context.Context) (uint64, error) {
 		return 0, fmt.Errorf("count in Qdrant: %w", err)
 	}
 	return count, nil
+}
+
+// Diagnose returns how the collection is doing, as JSON. It holds no vector.
+func (x *Index) Diagnose(ctx context.Context) (json.RawMessage, error) {
+	info, err := x.client.GetCollectionInfo(ctx, x.collection)
+	if err != nil {
+		return nil, fmt.Errorf("describe the Qdrant collection: %w", err)
+	}
+	return protojson.Marshal(info)
 }
 
 // DeleteBefore applies the retention period, which Qdrant has no rule for.

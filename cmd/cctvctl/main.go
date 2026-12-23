@@ -17,7 +17,6 @@ import (
 	"os/signal"
 	"os/user"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -45,7 +44,8 @@ type command struct {
 
 var commands = []command{
 	{"setup", "", "create or update the databases, the streams and the vector collection", setup},
-	{"status", "", "compare the stream with the search databases and show what waits", status},
+	{"status", "", "compare the stream with the search databases, and show what waits and which alarms there are", status},
+	{"support", "[-hours 6] > FILE.tar.gz", "pack what the vendor needs to find a fault, without plates, videos and passwords", packSupport},
 	{"user add", "-login NAME -role ROLE -groups A,B", "add a user; it asks for the password or reads it from a pipe", addUser},
 	{"user disable", "-login NAME", "disable a user and end their sessions", disableUser},
 	{"device add", "-name NAME -camera CAMERA=GROUP ...", "register a device with its cameras and print its key", addDevice},
@@ -363,92 +363,6 @@ func changeDevice(ctx context.Context, command string, args []string, change fun
 	return change(store, *name)
 }
 
-func status(ctx context.Context, _ []string) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	cfg, err := env.ParseAs[struct {
-		ClickHouse clickhouse.Config
-		Qdrant     qdrant.Config
-	}]()
-	if err != nil {
-		return err
-	}
-	nc, js, err := openStream()
-	if err != nil {
-		return err
-	}
-	defer nc.Close()
-	stream, err := bus.ReadState(ctx, js)
-	if err != nil {
-		return err
-	}
-	events, err := clickhouse.Open(cfg.ClickHouse)
-	if err != nil {
-		return err
-	}
-	defer events.Close()
-	index, err := qdrant.Open(cfg.Qdrant)
-	if err != nil {
-		return err
-	}
-	defer index.Close()
-
-	since := ""
-	if stream.Detections > 0 {
-		since = " since " + stream.Since.Local().Format(time.DateTime)
-	}
-	fmt.Printf("%d detections in the stream%s\n", stream.Detections, since)
-	rows, noRows := events.Count(ctx)
-	fmt.Printf("%s in ClickHouse, %d wait\n", number(rows, noRows), stream.Waiting[bus.IndexEvents])
-	vectors, noVectors := index.Count(ctx)
-	fmt.Printf("%s vectors in Qdrant, %d wait\n", number(vectors, noVectors), stream.Waiting[bus.IndexVectors])
-	fmt.Printf("%d wait for the watchlist\n", stream.Waiting[bus.RaiseAlerts])
-	fmt.Printf("%d dead letters\n", stream.DeadLetters)
-	store, err := openStore(ctx)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	videos, noVideos := store.CountVideos(ctx)
-	if noVideos == nil {
-		fmt.Printf("%d videos of alerts, %d still to come, %d without a recording\n", videos[alert.VideoStored], videos[alert.VideoPending], videos[alert.VideoMissing])
-	}
-	view, noLicence := readLicence(ctx, store)
-	if noLicence == nil {
-		fmt.Println("licence:", describeLicence(view))
-	}
-	return errors.Join(noRows, noVectors, noVideos, noLicence, exchangeStatus(ctx, store))
-}
-
-// exchangeStatus says nothing for an installation that stands alone.
-func exchangeStatus(ctx context.Context, store *postgres.Store) error {
-	link, err := store.Uplink(ctx)
-	if err == nil {
-		var waiting int
-		if waiting, err = store.CountAlertsForCentre(ctx); err == nil {
-			fmt.Println("centre:", describeUplink(link, waiting))
-		}
-	}
-	if err != nil && !errors.Is(err, postgres.ErrNotFound) {
-		return err
-	}
-	sites, err := store.Sites(ctx)
-	if err != nil {
-		return err
-	}
-	for _, s := range sites {
-		fmt.Printf("site %s: %s\n", s.Name, describeSite(s, time.Now()))
-	}
-	return nil
-}
-
-func number(count uint64, err error) string {
-	if err != nil {
-		return "?"
-	}
-	return strconv.FormatUint(count, 10)
-}
-
 func reindex(ctx context.Context, args []string) error {
 	consumer := map[string]string{"events": bus.IndexEvents, "vectors": bus.IndexVectors}[strings.Join(args, " ")]
 	if consumer == "" {
@@ -472,13 +386,17 @@ func listDeadLetters(ctx context.Context, _ []string) error {
 		return err
 	}
 	defer nc.Close()
+	return writeDeadLetters(ctx, js, os.Stdout)
+}
+
+func writeDeadLetters(ctx context.Context, js jetstream.JetStream, w io.Writer) error {
 	count := 0
-	err = bus.EachDeadLetter(ctx, js, func(l bus.DeadLetter) error {
+	err := bus.EachDeadLetter(ctx, js, func(l bus.DeadLetter) error {
 		count++
-		fmt.Printf("%d  %s  %-14s %s\n    %s\n", l.Sequence, l.At.Local().Format(time.DateTime), l.Consumer, l.Subject, l.Reason)
+		fmt.Fprintf(w, "%d  %s  %-14s %s\n    %s\n", l.Sequence, l.At.Local().Format(time.DateTime), l.Consumer, l.Subject, l.Reason)
 		return nil
 	})
-	fmt.Println(count, "dead letters")
+	fmt.Fprintln(w, count, "dead letters")
 	return err
 }
 
