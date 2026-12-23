@@ -1,4 +1,4 @@
-import type { Camera, Detection, DetectionSearch } from "./client.ts";
+import type { Camera, Detection, DetectionSearch, RecordedSpan } from "./client.ts";
 import { field, fill, h, options, plate } from "./dom.ts";
 import { during, type Page, player, stopPlaying } from "./page.ts";
 
@@ -27,10 +27,15 @@ export function searchView(page: Page, cameras: Camera[]): HTMLElement {
 
   const row = (d: Detection) => {
     const play: HTMLButtonElement = h("button", { type: "button", onclick: () => void during(page, play, async () => {
-      const from = new Date(Date.parse(d.seen_at) - secondsBefore * 1000).toISOString();
+      const seen = Date.parse(d.seen_at), path = { id: d.camera.id };
+      const begin = new Date(seen - secondsBefore * 1000).toISOString();
+      const to = new Date(seen + (playedSeconds - secondsBefore) * 1000).toISOString();
+      const { items } = await client.call("get", "/v1/cameras/{id}/recordings", { path, query: { from: begin, to } });
+      const part = nearest(items, seen)?.starts_at ?? begin;
+      const from = Date.parse(part) > Date.parse(begin) ? part : begin;
       const body = { from, seconds: playedSeconds, reason: reason.value };
-      showRecording(page, `${t.recordingOf(d.camera.name, time(d.seen_at))}`,
-        await client.call("post", "/v1/cameras/{id}/recordings/playback", { path: { id: d.camera.id }, body }));
+      const video = await client.call("post", "/v1/cameras/{id}/recordings/playback", { path, body });
+      showRecording(page, `${t.recordingOf(d.camera.name, time(d.seen_at))}`, video, (seen - Date.parse(from)) / 1000);
     }) }, t.playRecording);
     return h("tr", {},
       h("td", {}, time(d.seen_at)), h("td", {}, d.camera.name),
@@ -75,13 +80,19 @@ export function searchView(page: Page, cameras: Camera[]): HTMLElement {
   return h("div", { class: "page" }, form, summary, table, more);
 }
 
+/** The part of a recording that shows the moment, or else the one next to it: while a camera is away there is a gap. */
+export function nearest(parts: RecordedSpan[], moment: number): RecordedSpan | undefined {
+  const away = (part: RecordedSpan) => Math.max(Date.parse(part.starts_at) - moment, moment - Date.parse(part.ends_at), 0);
+  return parts.toSorted((a, b) => away(a) - away(b))[0];
+}
+
 /** Without the spaces with which people write a plate. */
 function normal(text: string): string {
   return text.toUpperCase().replace(/[^\p{L}\d]/gu, "");
 }
 
-function showRecording(page: Page, title: string, video: Blob): void {
-  const dialog = h("dialog", { class: "recording" }, h("h2", {}, title), player(video, secondsBefore),
+function showRecording(page: Page, title: string, video: Blob, before: number): void {
+  const dialog = h("dialog", { class: "recording" }, h("h2", {}, title), player(video, before),
     h("form", { method: "dialog" }, h("button", {}, page.t.dismiss)));
   dialog.addEventListener("close", () => {
     stopPlaying(dialog);

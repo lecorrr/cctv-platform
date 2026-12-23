@@ -22,9 +22,15 @@ export function searchView(page, cameras) {
     const more = h("button", { type: "button", hidden: true }, t.more);
     const row = (d) => {
         const play = h("button", { type: "button", onclick: () => void during(page, play, async () => {
-                const from = new Date(Date.parse(d.seen_at) - secondsBefore * 1000).toISOString();
+                const seen = Date.parse(d.seen_at), path = { id: d.camera.id };
+                const begin = new Date(seen - secondsBefore * 1000).toISOString();
+                const to = new Date(seen + (playedSeconds - secondsBefore) * 1000).toISOString();
+                const { items } = await client.call("get", "/v1/cameras/{id}/recordings", { path, query: { from: begin, to } });
+                const part = nearest(items, seen)?.starts_at ?? begin;
+                const from = Date.parse(part) > Date.parse(begin) ? part : begin;
                 const body = { from, seconds: playedSeconds, reason: reason.value };
-                showRecording(page, `${t.recordingOf(d.camera.name, time(d.seen_at))}`, await client.call("post", "/v1/cameras/{id}/recordings/playback", { path: { id: d.camera.id }, body }));
+                const video = await client.call("post", "/v1/cameras/{id}/recordings/playback", { path, body });
+                showRecording(page, `${t.recordingOf(d.camera.name, time(d.seen_at))}`, video, (seen - Date.parse(from)) / 1000);
             }) }, t.playRecording);
         return h("tr", {}, h("td", {}, time(d.seen_at)), h("td", {}, d.camera.name), h("td", {}, d.plate ? plate(d.plate.text, match.value === "pattern" ? d.plate.text : normal(text.value) || d.plate.text) : t.notRead), h("td", {}, d.vehicle_class ? t.classes[d.vehicle_class] : ""), h("td", {}, d.colour ? t.colours[d.colour] : ""), mayPlay && h("td", {}, withVideo.has(d.camera.id) && play));
     };
@@ -61,12 +67,17 @@ export function searchView(page, cameras) {
     showHint();
     return h("div", { class: "page" }, form, summary, table, more);
 }
+/** The part of a recording that shows the moment, or else the one next to it: while a camera is away there is a gap. */
+export function nearest(parts, moment) {
+    const away = (part) => Math.max(Date.parse(part.starts_at) - moment, moment - Date.parse(part.ends_at), 0);
+    return parts.toSorted((a, b) => away(a) - away(b))[0];
+}
 /** Without the spaces with which people write a plate. */
 function normal(text) {
     return text.toUpperCase().replace(/[^\p{L}\d]/gu, "");
 }
-function showRecording(page, title, video) {
-    const dialog = h("dialog", { class: "recording" }, h("h2", {}, title), player(video, secondsBefore), h("form", { method: "dialog" }, h("button", {}, page.t.dismiss)));
+function showRecording(page, title, video, before) {
+    const dialog = h("dialog", { class: "recording" }, h("h2", {}, title), player(video, before), h("form", { method: "dialog" }, h("button", {}, page.t.dismiss)));
     dialog.addEventListener("close", () => {
         stopPlaying(dialog);
         dialog.remove();

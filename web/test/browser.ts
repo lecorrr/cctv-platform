@@ -90,11 +90,36 @@ try {
   await shown.getByLabel("Номер").fill("*77*");
   await page.getByRole("button", { name: "Шукати" }).click();
   await shown.locator("tbody tr").first().waitFor();
-  await shown.getByRole("button", { name: "Показати", exact: true }).first().click();
+  // After a power cut the newest vehicles may have passed while nothing was recorded.
+  const recordings = shown.getByRole("button", { name: "Показати", exact: true });
+  const dialog = page.locator("dialog");
+  let found = 0;
+  for (; !(await dialog.isVisible()); found++) {
+    assert.ok(found < await recordings.count(), "no vehicle has a recording");
+    await recordings.nth(found).click();
+    await page.waitForFunction(() => !document.querySelector("tbody button:disabled"));
+  }
   await plays(page, "dialog");
   await picture(page, "recording");
-  await page.locator("dialog").getByRole("button", { name: "Закрити" }).click();
+  await dialog.getByRole("button", { name: "Закрити" }).click();
   step("a search finds vehicles, and the recording of one plays");
+
+  // As if the camera had come back one second later than it did.
+  const begins = new Set<string>();
+  await page.route("**/recordings?*", async (route) => {
+    const response = await route.fetch();
+    const { items } = await response.json();
+    for (const part of items) {
+      part.starts_at = new Date(Date.parse(part.starts_at) + 1000).toISOString();
+      begins.add(part.starts_at);
+    }
+    await route.fulfill({ response, json: { items } });
+  });
+  const asked = page.waitForRequest("**/recordings/playback");
+  await recordings.nth(found - 1).click();
+  assert.ok(begins.has((await asked).postDataJSON().from), "the page asks for a time that is not recorded");
+  await dialog.getByRole("button", { name: "Закрити" }).click();
+  step("after a gap it plays from where the recording begins");
 
   await page.getByRole("button", { name: "Розшук" }).click();
   const row = shown.locator("tr", { has: page.getByRole("img", { name: "KA0777AK" }) });

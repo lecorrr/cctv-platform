@@ -5,6 +5,7 @@ export type Alert = Schemas["Alert"];
 export type Camera = Schemas["Camera"];
 export type Detection = Schemas["Detection"];
 export type DetectionSearch = Schemas["DetectionSearch"];
+export type RecordedSpan = Schemas["RecordedSpan"];
 export type User = Schemas["User"];
 export type WatchEntry = Schemas["WatchEntry"];
 
