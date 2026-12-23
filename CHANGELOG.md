@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0, 2026-12-23
+
+A page for operators.
+
+- The address of the operators' API now shows a page, in Ukrainian and English: live alerts with their video, taking
+  and closing them, searches with the recordings, the watchlist and the cameras. Everybody sees what their role allows.
+- It is written in TypeScript with types from the contract, and loads nothing from anywhere else.
+- `make page` says where it is, and `make test-browser` uses it in Chrome.
+
 ## 0.5.0, 2026-12-23
 
 Installation on a server without internet, and what keeps it going there.

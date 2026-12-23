@@ -8,15 +8,17 @@ by camera, time, plate, colour and appearance, also when the plate was misread o
 at all, and play what the cameras recorded. Auditors see who searched and watched what, and why.
 Several sites can have a centre, which looks for a plate at all of them.
 
+![The page for operators: a list of new alerts, one of them open, with the misread character of its plate marked and the vehicle in its video](docs/page.png)
+
 It is written in Go around NATS JetStream, with PostgreSQL, ClickHouse and Qdrant, and MediaMTX
 for the video. The point is what happens on a bad day: services are killed in the middle of a
 batch, the event stream restarts, a camera drops out in the middle of an alert, a device sends
 everything twice, the line between a site and its centre breaks, somebody edits the audit log or a
 video. The tests do all of that and then count.
 
-Version 0.5 has the eight parts that were planned: reports, alerts, search, access and audit, video,
-licensing, the exchange between sites, and the installation on a server without internet, with
-monitoring, backups, and a file for the vendor when something is wrong.
+It has reports, alerts, search, access and audit, video, licensing, the exchange between sites, and
+the installation on a server without internet, with monitoring, backups, and a file for the vendor
+when something is wrong. A small page in TypeScript shows that a frontend can be built on its API.
 
 **All data here is made up.** A simulator invents the vehicles, the plates and the reader's
 mistakes, and draws the pictures of the cameras. The platform recognises vehicles and has no faces
@@ -33,6 +35,13 @@ make demo
 The first run downloads the databases and builds the image, then a simulator reports 20 vehicles
 a second from 12 cameras. Four of them have video: H.264 over RTSP, found and connected through
 ONVIF, as real cameras are. The API listens on `127.0.0.1:8480`, the device API on `127.0.0.1:8481`.
+
+```bash
+make page
+```
+
+This prints the address of the page for operators, and the password of the demo's users. The same in a
+terminal:
 
 ```bash
 make alerts
@@ -164,7 +173,7 @@ backups, updates, licences, and a centre for several sites.
 | `alerter` | matches plates against the watchlist, look-alikes too, and raises alerts |
 | `indexer` | writes detections to ClickHouse and appearance vectors to Qdrant |
 | `recorder` | tells MediaMTX which cameras to record, and keeps the video around every alert |
-| `api` | the operators' API: alerts with a live stream and their video, searches, recordings, watchlist, audit log, sites |
+| `api` | the operators' API: alerts with a live stream and their video, searches, recordings, watchlist, audit log, sites; and the page that uses it |
 | `uplink` | connects this site to its centre, and does nothing without one |
 | `centre` | what the sites connect to when this installation is a centre, and opens no port otherwise |
 | NATS JetStream | the events, kept for 72 hours; one user per service with the rights it needs |
@@ -196,6 +205,7 @@ threat model. The decisions are written down one by one:
 13. [What a site without internet tells, and to whom](docs/adr/0013-what-a-site-without-internet-tells.md)
 14. [A backup is what the platform cannot get back by itself](docs/adr/0014-backups.md)
 15. [Kubernetes on one server, installed from one file](docs/adr/0015-kubernetes-on-one-server.md)
+16. [The operators' page uses nothing that the contract does not promise](docs/adr/0016-the-operators-page.md)
 
 ## How well it finds things
 
@@ -214,11 +224,11 @@ about 2 GB of disk space, and it uses databases of its own.
 ## Checks
 
 `make check` runs what needs no database: golangci-lint, the contract linters, the unit tests with the
-race detector, the tests of the alarms, and the comparison of the Helm chart with `compose.yaml`.
-`make test-integration` starts PostgreSQL, ClickHouse, Qdrant and MediaMTX in containers and runs
-everything. `make smoke`, `make drill`, `make centre-drill` and `make backup-drill` check a running
-demo from the outside. CI runs all of them, compares the generated code with the contracts and looks
-for known vulnerabilities.
+race detector, the tests of the alarms and of the page, and the comparison of the Helm chart with
+`compose.yaml`. `make test-integration` starts PostgreSQL, ClickHouse, Qdrant and MediaMTX in
+containers and runs everything. `make smoke`, `make test-browser`, `make drill`, `make centre-drill` and
+`make backup-drill` check a running demo from the outside, the second one with Chrome. CI runs all of
+them, compares the generated code with the contracts and looks for known vulnerabilities.
 
 The end-to-end tests run the built programs:
 
@@ -234,7 +244,7 @@ The end-to-end tests run the built programs:
 The simulator draws the time into its pictures as a strip of black and white squares. `make smoke`
 reads it back from the finished video, so a video that shows the wrong moment fails the check.
 
-Working on the code needs Go 1.27 and Node.js, which runs the contract tools.
+Working on the code needs Go 1.27 and Node.js 22.18 or newer, for the contract tools and the page.
 
 ## Layout
 
@@ -251,6 +261,7 @@ internal/         access, alert, audit, detection, exchange, licence, pki, plate
                   backup, support: copies of the detections, and the file for the vendor
                   sim: the made-up traffic and cameras
 test/             end-to-end tests, benchmark, databases and a recording server for the tests
+web/              the page for operators: TypeScript in src, and what the compiler makes of it in static
 ```
 
 ## Known limits
@@ -264,7 +275,8 @@ test/             end-to-end tests, benchmark, databases and a recording server 
 - One server, one instance of every database. Losing the server means restoring last night's backup on
   another one, with the alerts and detections since then gone.
 - An alarm is shown, and sent nowhere. The image of a site is for x86_64 only.
-- Users and devices are managed on the command line only. No second factor, no directory.
+- Users and devices are managed on the command line only. No second factor, no directory. The page has nothing
+  for auditors and for a centre with several sites, which have the API and `opcli`.
 - Alerts, their videos and the audit records are kept for good. How long they may be kept is for the
   site's rules, and nothing deletes them yet.
 - Video is played from the recording, some seconds late. There is no live picture, no sound and no

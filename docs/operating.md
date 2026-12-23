@@ -49,7 +49,8 @@ sudo kubectl --namespace cctv create secret tls platform-tls --cert=platform.crt
 ```
 
 Put the name behind `host` and `platform-tls` behind `tlsSecret` in `/etc/cctv-platform/values.yaml`, then run
-`sudo ./install.sh` again. It changes only what is different. Operators and devices use the same address, over HTTPS.
+`sudo ./install.sh` again. It changes only what is different. Operators open that name in a browser, and devices report
+to it, both over HTTPS.
 
 A cluster that is there already works too, if its registry has the images: `./install.sh --existing-cluster`.
 

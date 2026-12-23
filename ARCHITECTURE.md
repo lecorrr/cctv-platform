@@ -142,6 +142,7 @@ version works with the newer tables. The reasons are in [ADR 15](docs/adr/0015-k
 | `support` | the file for the vendor, and metrics as text that Prometheus reads again | |
 | `service` | configuration, logs, metrics, health, a clean stop | |
 | `sim` | made-up traffic and cameras for the demo and the tests | rules above |
+| `web` | the page for operators, in TypeScript, with types from the contract; for Go it is some files | |
 | `cmd/*` | wiring | everything |
 
 The first twelve are the rules of the domain. They do no I/O, so their tests need neither a
@@ -212,6 +213,8 @@ Who is expected to try something, what for, and what stands in the way.
 | Somebody finds a disk with backups | They are encrypted, and the password is not on it ([ADR 14](docs/adr/0014-backups.md)). |
 | Somebody puts an old backup back to hide what they did | The restore is a record in the audit log, with the snapshot it came from. Done by hand, past the program, it looks like what it is: a log that was cut. |
 | Reports or requests made to overload the platform | Limits on body size, detections per report, time range, plates per pattern and memory per container. |
+| A device reports a plate or a name that is a piece of a program | The page puts text in as text, and its content security policy runs nothing that is not part of it ([ADR 16](docs/adr/0016-the-operators-page.md)). |
+| Another site that an operator has open sends requests to the platform | There is no cookie that the browser would add, and the token is known to the page alone. |
 | Prepared input | Queries use bound parameters. The contract is checked before the code runs. A device chooses its snapshot keys, so whoever opens such a key must treat it as untrusted. |
 
 Accepted for now: no TLS between the services of one installation, one ClickHouse user for reading and
@@ -227,6 +230,8 @@ network of their own. Whoever controls the server controls the platform.
   the contract. Measure it with `make bench` before it ships.
 - **A new operation of the API:** the contract, `make generate`, the method, and a permission in
   `operator.permissions`. Without the permission it stays closed and a test fails.
+- **A new part of the page:** a view in `web/src`, and in `main.ts` the permission that shows it. `make build-page`
+  compiles it, and `make test-browser` should use it once.
 - **A camera that speaks something else** than RTSP: if MediaMTX can fetch it, only `parseStream` in
   `cmd/cctvctl` has to allow the address. A maker's SDK would be a program that offers RTSP.
 - **Another recording server:** a package with the methods of `mediamtx.Control` and
