@@ -82,6 +82,7 @@ var openOperations = map[string]bool{"DeleteCurrentSession": true, "GetCurrentUs
 var licensed = map[string]func(licence.Standing) error{
 	"SearchDetections":      licence.Standing.AllowsSearch,
 	"SearchSimilarVehicles": func(s licence.Standing) error { return s.Allows(licence.AppearanceSearch) },
+	"SearchSites":           func(s licence.Standing) error { return s.Allows(licence.Exchange) },
 }
 
 var permissions = map[string]access.Permission{
@@ -99,6 +100,9 @@ var permissions = map[string]access.Permission{
 	"CloseAlert":            access.HandleAlerts,
 	"SearchDetections":      access.RunSearches,
 	"SearchSimilarVehicles": access.RunSearches,
+	"SearchSites":           access.RunSearches,
+	"ListSites":             access.ReadCameras,
+	"ListSiteAlerts":        access.ReadAlerts,
 	"ListAuditRecords":      access.ReadAudit,
 	"VerifyAuditLog":        access.ReadAudit,
 }

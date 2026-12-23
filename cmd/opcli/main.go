@@ -26,9 +26,11 @@ import (
 
 const usage = `usage: opcli COMMAND
   alerts [-count N] [-wait 1m]                   follow the alerts, or stop after N of them or after a time
-  search [-plate TEXT] [-match exact|pattern|similar] [-colour C] [-class C] [-hours H] -reason TEXT
+  search [-plate TEXT] [-match exact|pattern|similar] [-colour C] [-class C] [-hours H] [-sites] -reason TEXT
   similar -detection ID [-hours H] -reason TEXT  vehicles that look like the one in a detection
+  watch -plate TEXT [-shared] -reason TEXT       look for a plate, with -shared at all sites of this centre
   cameras                                        the cameras and whether they are recorded
+  sites                                          the sites of this centre and how they are doing
   video [-alert ID] [-wait 1m] > FILE.mp4        the video of an alert, or of the newest one that has a video
   play -camera NAME -from TIME [-seconds N] -reason TEXT > FILE.mp4   a part of a recording
   audit                                          the newest audit records and the check of the log (auditors)`
@@ -54,7 +56,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	commands := map[string]func(context.Context, *client, []string) error{
-		"alerts": alerts, "search": searchDetections, "similar": similar, "cameras": cameras, "video": alertVideo, "play": play, "audit": audit,
+		"alerts": alerts, "search": searchDetections, "similar": similar, "watch": watch, "cameras": cameras, "sites": sites, "video": alertVideo, "play": play, "audit": audit,
 	}
 	if len(args) == 0 || commands[args[0]] == nil {
 		return errors.New(usage)
@@ -139,20 +141,18 @@ func alerts(ctx context.Context, c *client, args []string) error {
 	fmt.Fprintln(os.Stderr, "waiting for alerts, Ctrl+C to stop")
 	lines := bufio.NewScanner(resp.Body)
 	lines.Buffer(nil, 1<<20)
+	event := ""
 	for seen := 0; lines.Scan(); {
+		if name, ok := strings.CutPrefix(lines.Text(), "event: "); ok {
+			event = name
+		}
 		data, ok := strings.CutPrefix(lines.Text(), "data: ")
 		if !ok {
 			continue
 		}
-		var a operatorapi.Alert
-		if err := json.Unmarshal([]byte(data), &a); err != nil {
+		if err := printAlert(event, []byte(data)); err != nil {
 			return err
 		}
-		note := ""
-		if a.Match == operatorapi.AlertMatchLookalike {
-			note = "  read as " + a.PlateRead
-		}
-		fmt.Printf("%s  %-12s %-6s %-9s %-22s x%d%s\n", a.LastSeenAt.Local().Format(time.TimeOnly), a.Status, a.Priority, a.PlateWatched, a.Camera.Name, a.Sightings, note)
 		if seen++; seen == *count {
 			return nil
 		}
@@ -166,6 +166,22 @@ func alerts(ctx context.Context, c *client, args []string) error {
 	return io.ErrUnexpectedEOF
 }
 
+func printAlert(event string, data []byte) error {
+	var a operatorapi.SiteAlert // it has all that is printed of an alert here
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	camera, note := a.Camera.Name, ""
+	if event == "site-alert" {
+		camera = a.Site.Name + ", " + camera
+	}
+	if a.Match == operatorapi.AlertMatchLookalike {
+		note = "  read as " + a.PlateRead
+	}
+	fmt.Printf("%s  %-12s %-6s %-9s %-22s x%d%s\n", a.LastSeenAt.Local().Format(time.TimeOnly), a.Status, a.Priority, a.PlateWatched, camera, a.Sightings, note)
+	return nil
+}
+
 func searchDetections(ctx context.Context, c *client, args []string) error {
 	flags := flag.NewFlagSet("search", flag.ExitOnError)
 	plate := flags.String("plate", "", "")
@@ -174,6 +190,7 @@ func searchDetections(ctx context.Context, c *client, args []string) error {
 	class := flags.String("class", "", "")
 	hours := flags.Int("hours", 24, "")
 	reason := flags.String("reason", "", "")
+	atSites := flags.Bool("sites", false, "")
 	_ = flags.Parse(args)
 	body := operatorapi.DetectionSearch{From: time.Now().Add(-time.Duration(*hours) * time.Hour), To: time.Now(), Reason: *reason}
 	if *plate != "" {
@@ -184,6 +201,9 @@ func searchDetections(ctx context.Context, c *client, args []string) error {
 	}
 	if *class != "" {
 		body.VehicleClasses = &[]operatorapi.VehicleClass{operatorapi.VehicleClass(*class)}
+	}
+	if *atSites {
+		return searchSites(ctx, c, body)
 	}
 	var page struct {
 		Items      []operatorapi.Detection `json:"items"`

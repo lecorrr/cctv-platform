@@ -75,14 +75,11 @@ func (s *server) CloseAlert(ctx context.Context, req operatorapi.CloseAlertReque
 func describeAlert(a alert.Alert) operatorapi.Alert {
 	out := operatorapi.Alert{
 		Id: a.ID, Version: a.Version, Status: operatorapi.AlertStatus(a.Status), Priority: operatorapi.Priority(a.Priority),
-		Match: operatorapi.AlertMatchExact, PlateWatched: a.PlateWatched, PlateRead: a.PlateRead, Reason: a.Reason,
+		Match: describeMatch(a.Lookalike), PlateWatched: a.PlateWatched, PlateRead: a.PlateRead, Reason: a.Reason,
 		Camera: operatorapi.CameraRef{Id: a.CameraID, Name: a.CameraName}, Sightings: a.Sightings,
 		FirstSeenAt: a.FirstSeenAt.UTC(), LastSeenAt: a.LastSeenAt.UTC(),
 		AcknowledgedBy: a.AcknowledgedBy, AcknowledgedAt: utc(a.AcknowledgedAt), ClosedBy: a.ClosedBy, ClosedAt: utc(a.ClosedAt),
 		Outcome: (*operatorapi.AlertOutcome)(a.Outcome),
-	}
-	if a.Lookalike {
-		out.Match = operatorapi.AlertMatchLookalike
 	}
 	if a.Note != "" {
 		out.Note = &a.Note
@@ -94,6 +91,13 @@ func describeAlert(a alert.Alert) operatorapi.Alert {
 		}
 	}
 	return out
+}
+
+func describeMatch(lookalike bool) operatorapi.AlertMatch {
+	if lookalike {
+		return operatorapi.AlertMatchLookalike
+	}
+	return operatorapi.AlertMatchExact
 }
 
 const (
@@ -180,13 +184,9 @@ func (s *server) streamHandler() http.Handler {
 	})
 }
 
-// alertEvent returns nothing for an alert from a camera that the user may not see.
+// alertEvent returns nothing for an alert from a camera or a site that the user may not see.
 func (s *server) alertEvent(ctx context.Context, user postgres.User, msg jetstream.Msg) (string, error) {
-	id, err := alert.ChangedID(msg.Subject(), msg.Data())
-	if err != nil {
-		return "", err
-	}
-	a, err := s.Store.Alert(ctx, user.ID, id)
+	name, changed, err := s.changedAlert(ctx, user, msg)
 	if errors.Is(err, postgres.ErrNotFound) {
 		return "", nil
 	}
@@ -197,11 +197,28 @@ func (s *server) alertEvent(ctx context.Context, user postgres.User, msg jetstre
 	if err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(describeAlert(a))
+	data, err := json.Marshal(changed)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("id: %d\nevent: alert\ndata: %s\n\n", meta.Sequence.Stream, data), nil
+	return fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", meta.Sequence.Stream, name, data), nil
+}
+
+func (s *server) changedAlert(ctx context.Context, user postgres.User, msg jetstream.Msg) (event string, changed any, err error) {
+	if alert.IsFromSite(msg.Subject()) {
+		site, id, err := alert.DecodeSiteAlert(msg.Data())
+		if err != nil {
+			return "", nil, err
+		}
+		a, err := s.Store.SiteAlert(ctx, user.ID, site, id)
+		return "site-alert", describeSiteAlert(a), err
+	}
+	id, err := alert.ChangedID(msg.Subject(), msg.Data())
+	if err != nil {
+		return "", nil, err
+	}
+	a, err := s.Store.Alert(ctx, user.ID, id)
+	return "alert", describeAlert(a), err
 }
 
 func utc(t *time.Time) *time.Time {

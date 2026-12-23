@@ -189,6 +189,24 @@ func (e LicenceState) Valid() bool {
 	}
 }
 
+// Defines values for NewWatchEntryScope.
+const (
+	NewWatchEntryScopeLocal  NewWatchEntryScope = "local"
+	NewWatchEntryScopeShared NewWatchEntryScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the NewWatchEntryScope enum.
+func (e NewWatchEntryScope) Valid() bool {
+	switch e {
+	case NewWatchEntryScopeLocal:
+		return true
+	case NewWatchEntryScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlateQueryMatch.
 const (
 	PlateQueryMatchExact   PlateQueryMatch = "exact"
@@ -222,6 +240,27 @@ func (e Priority) Valid() bool {
 	case High:
 		return true
 	case Normal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SiteSearchResultState.
+const (
+	Answered SiteSearchResultState = "answered"
+	Refused  SiteSearchResultState = "refused"
+	Silent   SiteSearchResultState = "silent"
+)
+
+// Valid indicates whether the value is a known member of the SiteSearchResultState enum.
+func (e SiteSearchResultState) Valid() bool {
+	switch e {
+	case Answered:
+		return true
+	case Refused:
+		return true
+	case Silent:
 		return true
 	default:
 		return false
@@ -282,6 +321,27 @@ func (e VehicleClass) Valid() bool {
 	}
 }
 
+// Defines values for WatchEntryScope.
+const (
+	WatchEntryScopeCentre WatchEntryScope = "centre"
+	WatchEntryScopeLocal  WatchEntryScope = "local"
+	WatchEntryScopeShared WatchEntryScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the WatchEntryScope enum.
+func (e WatchEntryScope) Valid() bool {
+	switch e {
+	case WatchEntryScopeCentre:
+		return true
+	case WatchEntryScopeLocal:
+		return true
+	case WatchEntryScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Alert defines model for Alert.
 type Alert struct {
 	AcknowledgedAt *time.Time         `json:"acknowledged_at,omitempty"`
@@ -315,14 +375,14 @@ type Alert struct {
 	Video *AlertVideo `json:"video,omitempty"`
 }
 
-// AlertMatch lookalike means the plates differ only in characters that readers confuse
-type AlertMatch string
-
 // AlertClosure defines model for AlertClosure.
 type AlertClosure struct {
 	Note    *string      `json:"note,omitempty"`
 	Outcome AlertOutcome `json:"outcome"`
 }
+
+// AlertMatch lookalike means the plates differ only in characters that readers confuse
+type AlertMatch string
 
 // AlertOutcome defines model for AlertOutcome.
 type AlertOutcome string
@@ -407,13 +467,15 @@ type Credentials struct {
 
 // Detection defines model for Detection.
 type Detection struct {
-	Camera       CameraRef          `json:"camera"`
-	Colour       *Colour            `json:"colour,omitempty"`
-	Id           openapi_types.UUID `json:"id"`
-	Plate        *FoundPlate        `json:"plate,omitempty"`
-	SeenAt       time.Time          `json:"seen_at"`
-	SnapshotKey  *string            `json:"snapshot_key,omitempty"`
-	VehicleClass *VehicleClass      `json:"vehicle_class,omitempty"`
+	Camera CameraRef          `json:"camera"`
+	Colour *Colour            `json:"colour,omitempty"`
+	Id     openapi_types.UUID `json:"id"`
+	Plate  *FoundPlate        `json:"plate,omitempty"`
+	SeenAt time.Time          `json:"seen_at"`
+
+	// SnapshotKey Absent for a detection of another site, where the picture stays
+	SnapshotKey  *string       `json:"snapshot_key,omitempty"`
+	VehicleClass *VehicleClass `json:"vehicle_class,omitempty"`
 }
 
 // DetectionSearch defines model for DetectionSearch.
@@ -446,7 +508,7 @@ type Licence struct {
 	} `json:"cameras"`
 	Customer *string `json:"customer,omitempty"`
 
-	// Features What can be used now, of search, appearance-search and video. Newer versions may have more.
+	// Features What can be used now, of search, appearance-search, video and exchange. Newer versions may have more.
 	Features     []string           `json:"features"`
 	Installation openapi_types.UUID `json:"installation"`
 
@@ -472,7 +534,13 @@ type NewWatchEntry struct {
 	Plate     string     `json:"plate"`
 	Priority  Priority   `json:"priority"`
 	Reason    string     `json:"reason"`
+
+	// Scope shared is for a centre, whose sites then all look for the plate too
+	Scope *NewWatchEntryScope `json:"scope,omitempty"`
 }
+
+// NewWatchEntryScope shared is for a centre, whose sites then all look for the plate too
+type NewWatchEntryScope string
 
 // PlateQuery defines model for PlateQuery.
 type PlateQuery struct {
@@ -535,6 +603,121 @@ type SimilarVehicleSearch struct {
 	To          time.Time             `json:"to"`
 }
 
+// Site defines model for Site.
+type Site struct {
+	Id   openapi_types.UUID `json:"id"`
+	Name string             `json:"name"`
+
+	// Online The site has called within the last 90 seconds
+	Online bool `json:"online"`
+
+	// Report What the site said about itself last. Absent until it has called for the first time.
+	Report *SiteReport `json:"report,omitempty"`
+}
+
+// SiteAlert defines model for SiteAlert.
+type SiteAlert struct {
+	Camera CameraRef `json:"camera"`
+
+	// FirstSeenAt By the clock of the site, and so is last_seen_at
+	FirstSeenAt time.Time  `json:"first_seen_at"`
+	HandledAt   *time.Time `json:"handled_at,omitempty"`
+
+	// HandledBy Who at the site took it or closed it last
+	HandledBy  *string            `json:"handled_by,omitempty"`
+	Id         openapi_types.UUID `json:"id"`
+	LastSeenAt time.Time          `json:"last_seen_at"`
+
+	// Match lookalike means the plates differ only in characters that readers confuse
+	Match        AlertMatch    `json:"match"`
+	Note         *string       `json:"note,omitempty"`
+	Outcome      *AlertOutcome `json:"outcome,omitempty"`
+	PlateRead    string        `json:"plate_read"`
+	PlateWatched string        `json:"plate_watched"`
+	Priority     Priority      `json:"priority"`
+
+	// Reason Why this centre looks for the plate
+	Reason string `json:"reason"`
+
+	// ReceivedAt When this state came here
+	ReceivedAt time.Time   `json:"received_at"`
+	Sightings  int         `json:"sightings"`
+	Site       SiteRef     `json:"site"`
+	Status     AlertStatus `json:"status"`
+
+	// Version Grows with every change
+	Version int `json:"version"`
+}
+
+// SiteRef defines model for SiteRef.
+type SiteRef struct {
+	Id   openapi_types.UUID `json:"id"`
+	Name string             `json:"name"`
+}
+
+// SiteReport What the site said about itself last. Absent until it has called for the first time.
+type SiteReport struct {
+	// AlertsWaiting Alerts that this centre has not received yet
+	AlertsWaiting int       `json:"alerts_waiting"`
+	At            time.Time `json:"at"`
+
+	// AuditLog The centre remembers a record of the site's audit log and asks to see it again, so nobody at the site can rewrite the log unnoticed.
+	AuditLog struct {
+		ConfirmedAt *time.Time `json:"confirmed_at,omitempty"`
+
+		// Problem Present when the log is another one than before
+		Problem *string `json:"problem,omitempty"`
+	} `json:"audit_log"`
+	Cameras struct {
+		// Offline Those of the recorded ones that send no video
+		Offline  int `json:"offline"`
+		Recorded int `json:"recorded"`
+		Total    int `json:"total"`
+	} `json:"cameras"`
+
+	// CertificateUntil The site renews its certificate halfway. After this day it is not let in.
+	CertificateUntil time.Time `json:"certificate_until"`
+
+	// ClockAheadSeconds Its clock minus the one here
+	ClockAheadSeconds float32 `json:"clock_ahead_seconds"`
+
+	// Licence The state of its licence, see Licence
+	Licence string `json:"licence"`
+	Version string `json:"version"`
+}
+
+// SiteSearch defines model for SiteSearch.
+type SiteSearch struct {
+	Colours *[]Colour `json:"colours,omitempty"`
+	From    time.Time `json:"from"`
+
+	// Limit For each site
+	Limit  *int        `json:"limit,omitempty"`
+	Plate  *PlateQuery `json:"plate,omitempty"`
+	Reason string      `json:"reason"`
+
+	// SiteIds Absent for all that the user may see
+	SiteIds        *[]openapi_types.UUID `json:"site_ids,omitempty"`
+	To             time.Time             `json:"to"`
+	VehicleClasses *[]VehicleClass       `json:"vehicle_classes,omitempty"`
+}
+
+// SiteSearchResult defines model for SiteSearchResult.
+type SiteSearchResult struct {
+	// Detections Newest first. As many as the limit means that there may be more.
+	Detections []Detection `json:"detections"`
+
+	// Problem Why the site refused
+	Problem *string `json:"problem,omitempty"`
+	Site    SiteRef `json:"site"`
+
+	// State silent means that nobody knows what the site has seen, so the search is not complete
+	State SiteSearchResultState `json:"state"`
+}
+
+// SiteSearchResultState silent means that nobody knows what the site has seen, so the search is not complete
+type SiteSearchResultState string
+
 // User defines model for User.
 type User struct {
 	CameraGroups []string `json:"camera_groups"`
@@ -551,8 +734,10 @@ type VehicleClass string
 
 // WatchEntry defines model for WatchEntry.
 type WatchEntry struct {
-	Active    bool               `json:"active"`
-	CreatedAt time.Time          `json:"created_at"`
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// CreatedBy A login, for an entry of the centre one there
 	CreatedBy string             `json:"created_by"`
 	ExpiresAt *time.Time         `json:"expires_at,omitempty"`
 	Id        openapi_types.UUID `json:"id"`
@@ -560,8 +745,16 @@ type WatchEntry struct {
 	Priority  Priority           `json:"priority"`
 	Reason    string             `json:"reason"`
 	RemovedAt *time.Time         `json:"removed_at,omitempty"`
-	RemovedBy *string            `json:"removed_by,omitempty"`
+
+	// RemovedBy Absent when the centre removed it
+	RemovedBy *string `json:"removed_by,omitempty"`
+
+	// Scope local is looked for by this installation alone, shared also by all sites of this centre. centre comes from the centre of this site.
+	Scope WatchEntryScope `json:"scope"`
 }
+
+// WatchEntryScope local is looked for by this installation alone, shared also by all sites of this centre. centre comes from the centre of this site.
+type WatchEntryScope string
 
 // Cursor defines model for Cursor.
 type Cursor = string
@@ -599,6 +792,16 @@ type ListRecordingsParams struct {
 	To   time.Time `form:"to" json:"to"`
 }
 
+// ListSiteAlertsParams defines parameters for ListSiteAlerts.
+type ListSiteAlertsParams struct {
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor next_cursor of the previous page
+	Cursor *Cursor             `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Status *AlertStatus        `form:"status,omitempty" json:"status,omitempty"`
+	SiteId *openapi_types.UUID `form:"site_id,omitempty" json:"site_id,omitempty"`
+}
+
 // ListWatchEntriesParams defines parameters for ListWatchEntries.
 type ListWatchEntriesParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
@@ -621,6 +824,9 @@ type SearchDetectionsJSONRequestBody = DetectionSearch
 
 // SearchSimilarVehiclesJSONRequestBody defines body for SearchSimilarVehicles for application/json ContentType.
 type SearchSimilarVehiclesJSONRequestBody = SimilarVehicleSearch
+
+// SearchSitesJSONRequestBody defines body for SearchSites for application/json ContentType.
+type SearchSitesJSONRequestBody = SiteSearch
 
 // CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
 type CreateSessionJSONRequestBody = Credentials
@@ -669,6 +875,9 @@ type ServerInterface interface {
 	// SearchSimilarVehicles Find vehicles that look like the one in a detection, most alike first
 	// (POST /v1/searches/similar-vehicles)
 	SearchSimilarVehicles(w http.ResponseWriter, r *http.Request)
+	// SearchSites Search the detections of the sites of this centre
+	// (POST /v1/searches/sites)
+	SearchSites(w http.ResponseWriter, r *http.Request)
 	// CreateSession Sign in
 	// (POST /v1/sessions)
 	CreateSession(w http.ResponseWriter, r *http.Request)
@@ -678,6 +887,12 @@ type ServerInterface interface {
 	// GetCurrentUser The signed-in user, with their permissions and camera groups
 	// (GET /v1/sessions/current)
 	GetCurrentUser(w http.ResponseWriter, r *http.Request)
+	// ListSiteAlerts Alerts at the sites on plates that this centre looks for, newest first
+	// (GET /v1/site-alerts)
+	ListSiteAlerts(w http.ResponseWriter, r *http.Request, params ListSiteAlertsParams)
+	// ListSites The sites of this centre that the user may see
+	// (GET /v1/sites)
+	ListSites(w http.ResponseWriter, r *http.Request)
 	// ListWatchEntries Watched plates, newest first
 	// (GET /v1/watch-entries)
 	ListWatchEntries(w http.ResponseWriter, r *http.Request, params ListWatchEntriesParams)
@@ -1084,6 +1299,20 @@ func (siw *ServerInterfaceWrapper) SearchSimilarVehicles(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// SearchSites operation middleware
+func (siw *ServerInterfaceWrapper) SearchSites(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchSites(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateSession operation middleware
 func (siw *ServerInterfaceWrapper) CreateSession(w http.ResponseWriter, r *http.Request) {
 
@@ -1117,6 +1346,92 @@ func (siw *ServerInterfaceWrapper) GetCurrentUser(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCurrentUser(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSiteAlerts operation middleware
+func (siw *ServerInterfaceWrapper) ListSiteAlerts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSiteAlertsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "site_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "site_id", r.URL.Query(), &params.SiteId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "site_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "site_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSiteAlerts(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSites operation middleware
+func (siw *ServerInterfaceWrapper) ListSites(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSites(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1362,6 +1677,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/alerts/{id}/close", wrapper.CloseAlert)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/searches/detections", wrapper.SearchDetections)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/searches/similar-vehicles", wrapper.SearchSimilarVehicles)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/searches/sites", wrapper.SearchSites)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sites", wrapper.ListSites)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/site-alerts", wrapper.ListSiteAlerts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit-records", wrapper.ListAuditRecords)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit-records/verification", wrapper.VerifyAuditLog)
 
@@ -1904,6 +2222,47 @@ func (response SearchSimilarVehiclesdefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+type SearchSitesRequestObject struct {
+	Body *SearchSitesJSONRequestBody
+}
+
+type SearchSitesResponseObject interface {
+	VisitSearchSitesResponse(w http.ResponseWriter) error
+}
+
+type SearchSites200JSONResponse struct {
+	Items []SiteSearchResult `json:"items"`
+}
+
+func (response SearchSites200JSONResponse) VisitSearchSitesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchSitesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SearchSitesdefaultApplicationProblemPlusJSONResponse) VisitSearchSitesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateSessionRequestObject struct {
 	Body *CreateSessionJSONRequestBody
 }
@@ -2002,6 +2361,88 @@ type GetCurrentUserdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetCurrentUserdefaultApplicationProblemPlusJSONResponse) VisitGetCurrentUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSiteAlertsRequestObject struct {
+	Params ListSiteAlertsParams
+}
+
+type ListSiteAlertsResponseObject interface {
+	VisitListSiteAlertsResponse(w http.ResponseWriter) error
+}
+
+type ListSiteAlerts200JSONResponse struct {
+	Items      []SiteAlert `json:"items"`
+	NextCursor *string     `json:"next_cursor,omitempty"`
+}
+
+func (response ListSiteAlerts200JSONResponse) VisitListSiteAlertsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSiteAlertsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListSiteAlertsdefaultApplicationProblemPlusJSONResponse) VisitListSiteAlertsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSitesRequestObject struct {
+}
+
+type ListSitesResponseObject interface {
+	VisitListSitesResponse(w http.ResponseWriter) error
+}
+
+type ListSites200JSONResponse struct {
+	Items []Site `json:"items"`
+}
+
+func (response ListSites200JSONResponse) VisitListSitesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSitesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListSitesdefaultApplicationProblemPlusJSONResponse) VisitListSitesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2168,6 +2609,9 @@ type StrictServerInterface interface {
 	// SearchSimilarVehicles Find vehicles that look like the one in a detection, most alike first
 	// (POST /v1/searches/similar-vehicles)
 	SearchSimilarVehicles(ctx context.Context, request SearchSimilarVehiclesRequestObject) (SearchSimilarVehiclesResponseObject, error)
+	// SearchSites Search the detections of the sites of this centre
+	// (POST /v1/searches/sites)
+	SearchSites(ctx context.Context, request SearchSitesRequestObject) (SearchSitesResponseObject, error)
 	// CreateSession Sign in
 	// (POST /v1/sessions)
 	CreateSession(ctx context.Context, request CreateSessionRequestObject) (CreateSessionResponseObject, error)
@@ -2177,6 +2621,12 @@ type StrictServerInterface interface {
 	// GetCurrentUser The signed-in user, with their permissions and camera groups
 	// (GET /v1/sessions/current)
 	GetCurrentUser(ctx context.Context, request GetCurrentUserRequestObject) (GetCurrentUserResponseObject, error)
+	// ListSiteAlerts Alerts at the sites on plates that this centre looks for, newest first
+	// (GET /v1/site-alerts)
+	ListSiteAlerts(ctx context.Context, request ListSiteAlertsRequestObject) (ListSiteAlertsResponseObject, error)
+	// ListSites The sites of this centre that the user may see
+	// (GET /v1/sites)
+	ListSites(ctx context.Context, request ListSitesRequestObject) (ListSitesResponseObject, error)
 	// ListWatchEntries Watched plates, newest first
 	// (GET /v1/watch-entries)
 	ListWatchEntries(ctx context.Context, request ListWatchEntriesRequestObject) (ListWatchEntriesResponseObject, error)
@@ -2587,6 +3037,37 @@ func (sh *strictHandler) SearchSimilarVehicles(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// SearchSites operation middleware
+func (sh *strictHandler) SearchSites(w http.ResponseWriter, r *http.Request) {
+	var request SearchSitesRequestObject
+
+	var body SearchSitesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SearchSites(ctx, request.(SearchSitesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchSites")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchSitesResponseObject); ok {
+		if err := validResponse.VisitSearchSitesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateSession operation middleware
 func (sh *strictHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
 	var request CreateSessionRequestObject
@@ -2659,6 +3140,56 @@ func (sh *strictHandler) GetCurrentUser(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCurrentUserResponseObject); ok {
 		if err := validResponse.VisitGetCurrentUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSiteAlerts operation middleware
+func (sh *strictHandler) ListSiteAlerts(w http.ResponseWriter, r *http.Request, params ListSiteAlertsParams) {
+	var request ListSiteAlertsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListSiteAlerts(ctx, request.(ListSiteAlertsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSiteAlerts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSiteAlertsResponseObject); ok {
+		if err := validResponse.VisitListSiteAlertsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSites operation middleware
+func (sh *strictHandler) ListSites(w http.ResponseWriter, r *http.Request) {
+	var request ListSitesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListSites(ctx, request.(ListSitesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSites")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSitesResponseObject); ok {
+		if err := validResponse.VisitListSitesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -2754,71 +3285,90 @@ func (sh *strictHandler) RemoveWatchEntry(w http.ResponseWriter, r *http.Request
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"+9/bT9t/DQA=",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

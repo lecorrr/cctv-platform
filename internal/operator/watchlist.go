@@ -44,6 +44,7 @@ func (s *server) CreateWatchEntry(ctx context.Context, req operatorapi.CreateWat
 	c := callerFrom(ctx)
 	entry, err := s.Store.AddWatchEntry(ctx, c.user, c.remoteIP, postgres.NewWatchEntry{
 		Plate: text, Reason: req.Body.Reason, Priority: alert.Priority(req.Body.Priority), ExpiresAt: req.Body.ExpiresAt,
+		Shared: req.Body.Scope != nil && *req.Body.Scope == operatorapi.NewWatchEntryScopeShared,
 	})
 	if err != nil {
 		return nil, err
@@ -61,7 +62,7 @@ func (s *server) RemoveWatchEntry(ctx context.Context, req operatorapi.RemoveWat
 	return operatorapi.RemoveWatchEntry204Response{}, nil
 }
 
-// announceWatchlist may fail: the alerter also reads the list every half a minute.
+// announceWatchlist may fail: the alerter also reads the list every half a minute, and so do the sites of a centre.
 func (s *server) announceWatchlist() {
 	if err := s.NATS.Publish(bus.WatchlistChanged, nil); err != nil {
 		s.Log.Warn("cannot announce a watchlist change", "error", err)
@@ -69,8 +70,15 @@ func (s *server) announceWatchlist() {
 }
 
 func describeWatchEntry(e postgres.WatchEntry) operatorapi.WatchEntry {
-	return operatorapi.WatchEntry{
+	out := operatorapi.WatchEntry{
 		Id: e.ID, Plate: e.Plate, Reason: e.Reason, Priority: operatorapi.Priority(e.Priority), Active: e.Active, ExpiresAt: utc(e.ExpiresAt),
-		CreatedBy: e.CreatedBy, CreatedAt: e.CreatedAt.UTC(), RemovedBy: e.RemovedBy, RemovedAt: utc(e.RemovedAt),
+		Scope: operatorapi.WatchEntryScopeLocal, CreatedBy: e.CreatedBy, CreatedAt: e.CreatedAt.UTC(), RemovedBy: e.RemovedBy, RemovedAt: utc(e.RemovedAt),
 	}
+	switch {
+	case e.Shared:
+		out.Scope = operatorapi.WatchEntryScopeShared
+	case e.FromCentre:
+		out.Scope = operatorapi.WatchEntryScopeCentre
+	}
+	return out
 }

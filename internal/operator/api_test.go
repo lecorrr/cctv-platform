@@ -45,6 +45,7 @@ type installation struct {
 	t            *testing.T
 	url          string
 	db           *testenv.Postgres
+	nats         *testenv.NATS
 	owner        *postgres.Store
 	alerter      *postgres.Store
 	events       *clickhouse.Store
@@ -77,9 +78,9 @@ func install(t *testing.T) *installation {
 		require.NoError(t, i.owner.AddUser(t.Context(), "setup", postgres.NewUser{Login: login, PasswordHash: hash, Role: role, CameraGroups: groups}))
 	}
 
-	nats := testenv.StartNATS(t)
-	nats.Setup()
-	nc, js := nats.Connect("api")
+	i.nats = testenv.StartNATS(t)
+	i.nats.Setup()
+	nc, js := i.nats.Connect("api")
 	i.events, err = clickhouse.Open(testenv.StartClickHouse(t))
 	require.NoError(t, err)
 	i.vectors, err = qdrant.Open(testenv.StartQdrant(t))
@@ -252,6 +253,9 @@ func TestRoles(t *testing.T) {
 		{"POST", "/v1/alerts/" + id + "/close", object{"outcome": "no_action"}, "operator analyst supervisor"},
 		{"POST", "/v1/searches/detections", lastDay(nil), "analyst supervisor"},
 		{"POST", "/v1/searches/similar-vehicles", lastDay(object{"detection_id": id}), "analyst supervisor"},
+		{"POST", "/v1/searches/sites", lastDay(nil), "analyst supervisor"},
+		{"GET", "/v1/sites", nil, "operator analyst supervisor"},
+		{"GET", "/v1/site-alerts", nil, "operator analyst supervisor"},
 		{"GET", "/v1/audit-records", nil, "auditor"},
 		{"GET", "/v1/audit-records/verification", nil, "auditor"},
 	}
@@ -274,7 +278,7 @@ func TestRoles(t *testing.T) {
 		}
 	}
 	_, log := i.call(tokens["auditor"], "GET", "/v1/audit-records?action=access.denied&actor=operator", nil)
-	assert.Len(t, items(log), 9, "refused requests are recorded")
+	assert.Len(t, items(log), 10, "refused requests are recorded")
 }
 
 func TestAnotherGroupsCamerasDoNotExist(t *testing.T) {
