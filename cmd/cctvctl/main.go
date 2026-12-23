@@ -43,7 +43,7 @@ type command struct {
 }
 
 var commands = []command{
-	{"setup", "", "create or update the databases, the streams and the vector collection", setup},
+	{"setup", "[-wait 10m]", "create or update the databases, the streams and the vector collection", setup},
 	{"status", "", "compare the stream with the search databases, and show what waits and which alarms there are", status},
 	{"support", "[-hours 6] > FILE.tar.gz", "pack what the vendor needs to find a fault, without plates, videos and passwords", packSupport},
 	{"backup collect", "[-settings FILE]", "write the detections and the settings into the work folder, see deploy/backup.sh", collectBackup},
@@ -83,6 +83,7 @@ var commands = []command{
 	{"demo centre", "", "add a user and some shared plates at the centre of the demo and print its settings", demoCentre},
 	{"demo", "", "register a made-up site for camsim and print its settings", demo},
 	{"health", "URL", "succeed when the URL answers 200; for container health checks", health},
+	{"idle", "", "do nothing until it is stopped; for the container that the other commands run in", idle},
 }
 
 func main() {
@@ -123,6 +124,10 @@ func openStream() (*nats.Conn, jetstream.JetStream, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return connectStream(cfg)
+}
+
+func connectStream(cfg bus.Config) (*nats.Conn, jetstream.JetStream, error) {
 	nc, err := nats.Connect(cfg.URL, nats.Name("cctvctl"), nats.UserInfo(cfg.User, cfg.Password), nats.CustomInboxPrefix("_INBOX_"+cfg.User))
 	if err != nil {
 		return nil, nil, fmt.Errorf("NATS: %w", err)
@@ -131,9 +136,10 @@ func openStream() (*nats.Conn, jetstream.JetStream, error) {
 	return nc, js, err
 }
 
-func setup(ctx context.Context, _ []string) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+func setup(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("setup", flag.ExitOnError)
+	patience := flags.Duration("wait", 0, "how long to wait for databases that do not answer yet")
+	_ = flags.Parse(args)
 	cfg, err := env.ParseAs[struct {
 		Database database
 		Roles    struct {
@@ -144,6 +150,7 @@ func setup(ctx context.Context, _ []string) error {
 			Centre   string `env:"CENTRE_DB_PASSWORD,required,unset"`
 			Uplink   string `env:"UPLINK_DB_PASSWORD,required,unset"`
 		}
+		NATS       bus.Config
 		Sizes      bus.Sizes
 		ClickHouse clickhouse.Config
 		Qdrant     qdrant.Config
@@ -151,6 +158,18 @@ func setup(ctx context.Context, _ []string) error {
 	if err != nil {
 		return err
 	}
+	index, err := qdrant.Open(cfg.Qdrant)
+	if err != nil {
+		return err
+	}
+	defer index.Close()
+	if *patience > 0 {
+		if err := waitForDatabases(ctx, *patience, cfg.Database.URL, cfg.NATS, cfg.ClickHouse, index); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
 	roles := map[string]string{
 		"cctv_ingest": cfg.Roles.Ingest, "cctv_alerter": cfg.Roles.Alerter, "cctv_recorder": cfg.Roles.Recorder, "cctv_api": cfg.Roles.API,
 		"cctv_centre": cfg.Roles.Centre, "cctv_uplink": cfg.Roles.Uplink,
@@ -174,16 +193,11 @@ func setup(ctx context.Context, _ []string) error {
 		return err
 	}
 	fmt.Println("ClickHouse is up to date")
-	index, err := qdrant.Open(cfg.Qdrant)
-	if err != nil {
-		return err
-	}
-	defer index.Close()
 	if err := index.Setup(ctx); err != nil {
 		return err
 	}
 	fmt.Println("Qdrant is up to date")
-	nc, js, err := openStream()
+	nc, js, err := connectStream(cfg.NATS)
 	if err != nil {
 		return err
 	}
@@ -192,6 +206,52 @@ func setup(ctx context.Context, _ []string) error {
 		return err
 	}
 	fmt.Println("NATS is up to date")
+	return nil
+}
+
+func waitForDatabases(ctx context.Context, patience time.Duration, postgresURL string, stream bus.Config, events clickhouse.Config, index *qdrant.Index) error {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	for _, database := range []struct {
+		name string
+		ping func() error
+	}{
+		{"PostgreSQL", func() error { return postgres.Ping(ctx, postgresURL) }},
+		{"ClickHouse", func() error {
+			store, err := clickhouse.Open(events)
+			if err != nil {
+				return err
+			}
+			defer store.Close()
+			return store.Ping(ctx)
+		}},
+		{"Qdrant", func() error { return index.Ping(ctx) }},
+		{"NATS", func() error {
+			nc, _, err := connectStream(stream)
+			if err == nil {
+				nc.Close()
+			}
+			return err
+		}},
+	} {
+		told := false
+		for err := database.ping(); err != nil; err = database.ping() {
+			if !told {
+				fmt.Println("waiting for", database.name)
+				told = true
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("%s does not answer: %w", database.name, err)
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+	return nil
+}
+
+func idle(ctx context.Context, _ []string) error {
+	<-ctx.Done()
 	return nil
 }
 
