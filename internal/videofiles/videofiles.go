@@ -121,9 +121,20 @@ func (d *Dir) Hash(name string) ([]byte, error) {
 
 // Free returns the room on the disk in bytes, or -1 when it cannot be told.
 func (d *Dir) Free() float64 {
+	free, _ := d.disk()
+	return free
+}
+
+// Size returns how much the disk holds in bytes, or -1 when it cannot be told.
+func (d *Dir) Size() float64 {
+	_, size := d.disk()
+	return size
+}
+
+func (d *Dir) disk() (free, size float64) {
 	var disk syscall.Statfs_t
 	if err := syscall.Statfs(d.root.Name(), &disk); err != nil {
-		return -1
+		return -1, -1
 	}
-	return float64(disk.Bavail) * float64(disk.Bsize)
+	return float64(disk.Bavail) * float64(disk.Bsize), float64(disk.Blocks) * float64(disk.Bsize)
 }

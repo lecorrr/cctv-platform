@@ -27,6 +27,19 @@ var (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
+// schemaVersion is the number of the newest migration.
+var schemaVersion = func() int64 {
+	files, err := migrationFiles.ReadDir("migrations")
+	if err != nil {
+		panic(err) // they are part of the program
+	}
+	version, err := goose.NumericComponent(files[len(files)-1].Name())
+	if err != nil {
+		panic(err)
+	}
+	return version
+}()
+
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -50,9 +63,15 @@ func Open(ctx context.Context, url, name string) (*Store, error) {
 
 func (s *Store) Close() { s.pool.Close() }
 
-func (s *Store) Ping(ctx context.Context) error {
-	if err := s.pool.Ping(ctx); err != nil {
+// Ready tells whether PostgreSQL answers and has the schema that this program needs, or a newer one. During an update the
+// new services wait like this for the setup, while the old ones go on.
+func (s *Store) Ready(ctx context.Context) error {
+	var version int64
+	if err := s.pool.QueryRow(ctx, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`).Scan(&version); err != nil {
 		return fmt.Errorf("PostgreSQL: %w", err)
+	}
+	if version < schemaVersion {
+		return fmt.Errorf("PostgreSQL has version %d of the schema, and this program needs %d: the setup has not run yet", version, schemaVersion)
 	}
 	return nil
 }

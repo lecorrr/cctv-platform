@@ -372,6 +372,20 @@ func TestOutboxPublishesCommittedChangesInOrder(t *testing.T) {
 	assert.Zero(t, count)
 }
 
+func TestAServiceWaitsForItsSchema(t *testing.T) {
+	db := testenv.StartPostgres(t)
+	for _, role := range []string{"cctv_ingest", "cctv_alerter", "cctv_recorder", "cctv_api", "cctv_centre", "cctv_uplink"} {
+		require.NoError(t, db.Store(role).Ready(t.Context()), role)
+	}
+	api := db.Store("cctv_api")
+	require.NoError(t, db.Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true)`))
+	require.NoError(t, api.Ready(t.Context()), "after going back to an older version the schema is newer")
+	require.NoError(t, db.Exec(`DELETE FROM goose_db_version WHERE version_id > 5`))
+	require.ErrorContains(t, api.Ready(t.Context()), "has version 5 of the schema")
+	require.NoError(t, db.Exec(`DROP TABLE goose_db_version`))
+	require.Error(t, api.Ready(t.Context()))
+}
+
 func TestTheDatabaseRefusesWhatTheRulesForbid(t *testing.T) {
 	s := newSite(t)
 	s.see(t, s.watch(t, "AA1234BB"), s.north, noon)

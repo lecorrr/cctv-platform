@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -38,6 +39,16 @@ func answer(url string) int {
 	return resp.StatusCode
 }
 
+func read(t *testing.T, url string) string {
+	t.Helper()
+	resp, err := client.Get(url)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return string(body)
+}
+
 func TestReadyMeansReady(t *testing.T) {
 	monitor, api := freeAddr(t), freeAddr(t)
 	t.Setenv("MONITOR_ADDR", monitor)
@@ -63,6 +74,12 @@ func TestReadyMeansReady(t *testing.T) {
 	close(goOn)
 	require.Eventually(t, func() bool { return answer("http://"+monitor+"/readyz") == http.StatusOK }, 5*time.Second, time.Millisecond)
 	assert.Equal(t, http.StatusOK, answer("http://"+api), "ready, so it must answer")
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		metrics := read(t, "http://"+monitor+"/metrics")
+		for _, line := range []string{`service_has{what="database"} 1`, `service_running{version="dev"} 1`, `log_messages_total{level="INFO"} 1`} {
+			assert.Contains(c, metrics, "\n"+line+"\n")
+		}
+	}, 5*time.Second, 10*time.Millisecond)
 	databaseIsAway.Store(true)
 	assert.Equal(t, http.StatusServiceUnavailable, answer("http://"+monitor+"/readyz"))
 

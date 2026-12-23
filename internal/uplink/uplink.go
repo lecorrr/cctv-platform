@@ -213,7 +213,6 @@ func (s *session) connect(ready signal) error {
 		return err
 	}
 	s.certificate = certificate
-	certificateDays.Set(time.Until(certificate.NotAfter).Hours() / 24)
 	s.centre, err = nats.Connect("tls://"+s.site.Address,
 		nats.Name(s.site.SiteName), nats.Secure(config), nats.TLSHandshakeFirst(), nats.IgnoreDiscoveredServers(),
 		nats.CustomInboxPrefix(link.InboxPrefix(s.site.SiteID)),

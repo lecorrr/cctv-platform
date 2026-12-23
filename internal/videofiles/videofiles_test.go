@@ -64,6 +64,7 @@ func TestSave(t *testing.T) {
 	}
 	assert.Equal(t, []string{id.String() + ".mp4"}, files(t, folder))
 	assert.Positive(t, dir.Free())
+	assert.Greater(t, dir.Size(), dir.Free())
 }
 
 func TestWhatIsNotWholeGetsNoName(t *testing.T) {

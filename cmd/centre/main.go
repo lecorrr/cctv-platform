@@ -46,7 +46,7 @@ func setup(s *service.Service, cfg config) error {
 	outbox := relay.New(store, js, s.Log)
 	c := &centre.Centre{Store: store, Key: key, Bus: nc, Announce: outbox.Wake, Addr: cfg.Addr, Log: s.Log}
 	s.Needs("nats", func(context.Context) error { return bus.Ping(nc) })
-	s.Needs("postgres", store.Ping)
+	s.Needs("postgres", store.Ready)
 	s.Go("outbox", outbox.Run)
 	s.Go("sites", c.Run)
 	return nil

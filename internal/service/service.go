@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -24,7 +25,10 @@ import (
 // Version is set by the build.
 var Version = "dev"
 
-const stopTimeout = 20 * time.Second
+const (
+	stopTimeout  = 20 * time.Second
+	checkTimeout = 3 * time.Second
+)
 
 type settings struct {
 	LogLevel    slog.Level `env:"LOG_LEVEL" envDefault:"INFO"`
@@ -54,7 +58,8 @@ func Main[C any](name string, setup func(*Service, C) error) {
 }
 
 func newLog(name string, level slog.Level) *slog.Logger {
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})).With("service", name, "version", Version)
+	handler := counted{slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})}
+	return slog.New(handler).With("service", name, "version", Version)
 }
 
 func run[C any](name string, setup func(*Service, C) error) error {
@@ -81,6 +86,8 @@ func run[C any](name string, setup func(*Service, C) error) error {
 	}
 	s.started.Store(true)
 	log.Info("started")
+	running.WithLabelValues(Version).Set(1)
+	go s.watchChecks(ctx)
 	<-ctx.Done()
 	// A second signal ends the process at once.
 	stop()
@@ -155,7 +162,7 @@ func (s *Service) monitor() http.Handler {
 	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), checkTimeout)
 		defer cancel()
 		result, ready := s.ready(ctx)
 		w.Header().Set("Content-Type", "application/json")
@@ -173,13 +180,38 @@ func (s *Service) ready(ctx context.Context) (map[string]string, bool) {
 		return map[string]string{"version": Version, "setup": "not finished"}, false
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	checks := maps.Clone(s.checks)
+	s.mu.Unlock()
 	result, ready := map[string]string{"version": Version}, true
-	for name, check := range s.checks {
+	for name, check := range checks {
 		result[name] = "ok"
 		if err := check(ctx); err != nil {
 			result[name], ready = err.Error(), false
 		}
 	}
 	return result, ready
+}
+
+const checkInterval = 10 * time.Second
+
+// watchChecks keeps the results of the checks as a metric, so that somebody can see later what was missing and when.
+func (s *Service) watchChecks(ctx context.Context) {
+	for {
+		attempt, cancel := context.WithTimeout(ctx, checkTimeout)
+		result, _ := s.ready(attempt)
+		cancel()
+		delete(result, "version")
+		for name, text := range result {
+			value := 0.0
+			if text == "ok" {
+				value = 1
+			}
+			has.WithLabelValues(name).Set(value)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(checkInterval):
+		}
+	}
 }

@@ -75,7 +75,7 @@ func setup(s *service.Service, cfg config) error {
 	if err != nil {
 		return err
 	}
-	s.Needs("postgres", store.Ping)
+	s.Needs("postgres", store.Ready)
 	s.Needs("nats", func(context.Context) error { return bus.Ping(nc) })
 	s.Go("licence", standing.Run)
 	s.Go("outbox", outbox.Run)

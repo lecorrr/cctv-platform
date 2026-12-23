@@ -54,7 +54,7 @@ func setup(s *service.Service, cfg config) error {
 		Store: store, Events: events, Licence: standing, Key: key, Bus: nc, Interval: cfg.Interval, Version: service.Version, Log: s.Log,
 	}
 	s.Needs("nats", func(context.Context) error { return bus.Ping(nc) })
-	s.Needs("postgres", store.Ping)
+	s.Needs("postgres", store.Ready)
 	s.Go("licence", standing.Run)
 	s.Go("centre", u.Run)
 	return nil

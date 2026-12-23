@@ -63,6 +63,7 @@ func (s *session) reportStatus(ctx context.Context) error {
 		return err
 	}
 	waiting.Set(float64(status.AlertsWaiting))
+	certificateDays.Set(time.Until(s.certificate.NotAfter).Hours() / 24)
 	if status.AuditNewest, err = s.Store.AuditHead(ctx); err != nil {
 		return err
 	}

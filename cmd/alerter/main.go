@@ -43,7 +43,7 @@ func setup(s *service.Service, cfg config) error {
 		return fmt.Errorf("subscribe to watchlist changes: %w", err)
 	}
 	s.Needs("nats", func(context.Context) error { return bus.Ping(nc) })
-	s.Needs("postgres", store.Ping)
+	s.Needs("postgres", store.Ready)
 	s.Needs("watchlist", alerts.Ready)
 
 	worker := bus.Worker[detection.Detection]{

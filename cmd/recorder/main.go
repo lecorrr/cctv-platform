@@ -61,8 +61,11 @@ func setup(s *service.Service, cfg config) error {
 	promauto.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "video_folder_free_bytes", Help: "Room on the disk with the videos of alerts.",
 	}, files.Free)
+	promauto.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "video_folder_size_bytes", Help: "Size of the disk with the videos of alerts.",
+	}, files.Size)
 	s.Needs("nats", func(context.Context) error { return bus.Ping(nc) })
-	s.Needs("postgres", store.Ping)
+	s.Needs("postgres", store.Ready)
 	s.Needs("mediamtx", control.Ping)
 
 	alerts := bus.Worker[alert.Raised]{
