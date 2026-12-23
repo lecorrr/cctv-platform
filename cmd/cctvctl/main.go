@@ -59,12 +59,24 @@ var commands = []command{
 	{"licence request", "", "print what the vendor needs to issue a licence", requestLicence},
 	{"licence install", "< FILE", "install a licence", installLicence},
 	{"licence show", "", "show what this installation is licensed for", showLicence},
+	{"centre make", "-address HOST:PORT", "let other installations join this one as its sites", makeCentre},
+	{"centre show", "", "show the address and the fingerprint of this centre", showCentre},
+	{"site add", "-name NAME < REQUEST", "let a site join and print the answer for it", addSite},
+	{"site remove", "-name NAME", "cut a site off; its alerts stay", removeSite},
+	{"site accept-log", "-name NAME", "take the audit log of a site as it is now, after its database was restored", acceptSiteLog},
+	{"site list", "", "show the sites of this centre and how they are doing", listSites},
+	{"uplink request", "", "print the request of this site to join a centre", requestUplink},
+	{"uplink join", "< ANSWER", "join the centre that has answered the request", joinCentre},
+	{"uplink searches", "on|off", "let the centre search the detections of this site, or not", allowSearches},
+	{"uplink leave", "", "leave the centre; its plates are no longer looked for", leaveCentre},
+	{"uplink show", "", "show the centre of this site and whether it answers", showUplink},
 	{"audit verify", "", "check that no audit record was changed or removed", verifyAudit},
 	{"videos verify", "", "check that the videos of alerts are the ones that were stored", verifyVideos},
 	{"reindex", "events|vectors", "fill ClickHouse or Qdrant again from the detections in the stream", reindex},
 	{"dead-letters list", "", "show the messages that could not be processed", listDeadLetters},
 	{"dead-letters replay", "", "process them again, after the cause is fixed", replayDeadLetters},
 	{"demo video", "", "connect the cameras of camsim", demoVideo},
+	{"demo centre", "", "add a user and some shared plates at the centre of the demo and print its settings", demoCentre},
 	{"demo", "", "register a made-up site for camsim and print its settings", demo},
 	{"health", "URL", "succeed when the URL answers 200; for container health checks", health},
 }
@@ -381,7 +393,11 @@ func status(ctx context.Context, _ []string) error {
 	}
 	defer index.Close()
 
-	fmt.Printf("%d detections in the stream since %s\n", stream.Detections, stream.Since.Local().Format(time.DateTime))
+	since := ""
+	if stream.Detections > 0 {
+		since = " since " + stream.Since.Local().Format(time.DateTime)
+	}
+	fmt.Printf("%d detections in the stream%s\n", stream.Detections, since)
 	rows, noRows := events.Count(ctx)
 	fmt.Printf("%s in ClickHouse, %d wait\n", number(rows, noRows), stream.Waiting[bus.IndexEvents])
 	vectors, noVectors := index.Count(ctx)
@@ -401,7 +417,29 @@ func status(ctx context.Context, _ []string) error {
 	if noLicence == nil {
 		fmt.Println("licence:", describeLicence(view))
 	}
-	return errors.Join(noRows, noVectors, noVideos, noLicence)
+	return errors.Join(noRows, noVectors, noVideos, noLicence, exchangeStatus(ctx, store))
+}
+
+// exchangeStatus says nothing for an installation that stands alone.
+func exchangeStatus(ctx context.Context, store *postgres.Store) error {
+	link, err := store.Uplink(ctx)
+	if err == nil {
+		var waiting int
+		if waiting, err = store.CountAlertsForCentre(ctx); err == nil {
+			fmt.Println("centre:", describeUplink(link, waiting))
+		}
+	}
+	if err != nil && !errors.Is(err, postgres.ErrNotFound) {
+		return err
+	}
+	sites, err := store.Sites(ctx)
+	if err != nil {
+		return err
+	}
+	for _, s := range sites {
+		fmt.Printf("site %s: %s\n", s.Name, describeSite(s, time.Now()))
+	}
+	return nil
 }
 
 func number(count uint64, err error) string {
@@ -496,21 +534,29 @@ func demo(ctx context.Context, _ []string) error {
 	if err != nil {
 		return err
 	}
-	// The simulator's busiest vehicles, so that alerts come within seconds.
-	for i, v := range sim.NewWorld(1, 5000, nil).Vehicles[:12] {
-		entry := postgres.NewWatchEntry{Plate: v.Plate, Reason: fmt.Sprintf("demo case %d-2026", i+1), Priority: alert.Normal}
-		if i%3 == 0 {
-			entry.Priority = alert.High
-		}
-		if _, err := store.AddWatchEntry(ctx, olena.User, "", entry); err != nil {
-			return err
-		}
+	if err := watchVehicles(ctx, store, olena.User, 0, 12, false); err != nil {
+		return err
 	}
 	texts := make([]string, len(ids))
 	for i, id := range ids {
 		texts[i] = id.String()
 	}
 	fmt.Printf("DEMO_DEVICE_KEY=%s\nDEMO_CAMERAS=%s\nDEMO_PASSWORD=%s\n", key, strings.Join(texts, ","), password)
+	return nil
+}
+
+// watchVehicles looks for some of the simulator's vehicles. The first ones are the busiest, so that alerts come within
+// seconds.
+func watchVehicles(ctx context.Context, store *postgres.Store, user postgres.User, from, to int, shared bool) error {
+	for i, v := range sim.NewWorld(1, 5000, nil).Vehicles[from:to] {
+		entry := postgres.NewWatchEntry{Plate: v.Plate, Reason: fmt.Sprintf("demo case %d-2026", from+i+1), Priority: alert.Normal, Shared: shared}
+		if i%3 == 0 {
+			entry.Priority = alert.High
+		}
+		if _, err := store.AddWatchEntry(ctx, user, "", entry); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
