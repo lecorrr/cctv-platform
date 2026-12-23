@@ -99,10 +99,16 @@ func (d *databases) writeStatus(ctx context.Context, w io.Writer) error {
 	fmt.Fprintf(w, "%s vectors in Qdrant, %s wait\n", number(vectors, noVectors), inStream(stream.Waiting[bus.IndexVectors]))
 	fmt.Fprintf(w, "%s wait for the watchlist\n", inStream(stream.Waiting[bus.RaiseAlerts]))
 	fmt.Fprintf(w, "%s dead letters\n", inStream(stream.DeadLetters))
-	videos, noVideos := d.store.CountVideos(ctx)
-	if noVideos == nil {
-		fmt.Fprintf(w, "%d videos of alerts, %d still to come, %d without a recording\n", videos[alert.VideoStored], videos[alert.VideoPending], videos[alert.VideoMissing])
+	return errors.Join(noStream, noRows, noVectors, d.writeStored(ctx, w), d.writeAlarms(ctx, w))
+}
+
+// writeStored writes what PostgreSQL knows. When it does not answer to the first question, the others would only wait too.
+func (d *databases) writeStored(ctx context.Context, w io.Writer) error {
+	videos, err := d.store.CountVideos(ctx)
+	if err != nil {
+		return err
 	}
+	fmt.Fprintf(w, "%d videos of alerts, %d still to come, %d without a recording\n", videos[alert.VideoStored], videos[alert.VideoPending], videos[alert.VideoMissing])
 	view, noLicence := readLicence(ctx, d.store)
 	if noLicence == nil {
 		fmt.Fprintln(w, "licence:", describeLicence(view))
@@ -115,7 +121,7 @@ func (d *databases) writeStatus(ctx context.Context, w io.Writer) error {
 	default:
 		fmt.Fprintln(w, "backup: there is none yet")
 	}
-	return errors.Join(noStream, noRows, noVectors, noVideos, noLicence, unknown, d.writeExchange(ctx, w), d.writeAlarms(ctx, w))
+	return errors.Join(noLicence, unknown, d.writeExchange(ctx, w))
 }
 
 func number(count uint64, err error) string {

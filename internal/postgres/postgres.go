@@ -3,17 +3,17 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
 
@@ -40,6 +40,28 @@ var schemaVersion = func() int64 {
 	return version
 }()
 
+// connectTimeout is for a server that does not answer. In Kubernetes that is the usual case while the pod behind a service
+// is away: its network refuses a connection only now and then. The library would wait two minutes, and with it everybody who
+// asked for something.
+const connectTimeout = 5 * time.Second
+
+func parse(url string) (*pgx.ConnConfig, error) {
+	cfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("PostgreSQL URL: %w", err)
+	}
+	cfg.ConnectTimeout = connectTimeout
+	return cfg, nil
+}
+
+func connect(ctx context.Context, url string) (*pgx.Conn, error) {
+	cfg, err := parse(url)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.ConnectConfig(ctx, cfg)
+}
+
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -50,6 +72,7 @@ func Open(ctx context.Context, url, name string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("PostgreSQL URL: %w", err)
 	}
+	cfg.ConnConfig.ConnectTimeout = connectTimeout
 	cfg.ConnConfig.RuntimeParams["application_name"] = name
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "10s"
 	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "5s"
@@ -78,10 +101,11 @@ func (s *Store) Ready(ctx context.Context) error {
 
 // Migrate brings the schema up to date. It needs the owner's role.
 func Migrate(ctx context.Context, url string) error {
-	db, err := sql.Open("pgx", url)
+	cfg, err := parse(url)
 	if err != nil {
-		return fmt.Errorf("PostgreSQL URL: %w", err)
+		return err
 	}
+	db := stdlib.OpenDB(*cfg)
 	defer db.Close()
 	files, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {

@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // Ping makes a connection of its own, so it also works before the services' roles are there.
 func Ping(ctx context.Context, url string) error {
-	conn, err := pgx.Connect(ctx, url)
+	conn, err := connect(ctx, url)
 	if err != nil {
 		return err
 	}
@@ -22,7 +20,7 @@ func Ping(ctx context.Context, url string) error {
 // SetUpRoles creates the services' roles or gives them their passwords, so that an update can bring a new service. It
 // needs the owner's rights and goes before Migrate, which grants the roles what they need.
 func SetUpRoles(ctx context.Context, url string, passwords map[string]string) error {
-	conn, err := pgx.Connect(ctx, url)
+	conn, err := connect(ctx, url)
 	if err != nil {
 		return fmt.Errorf("PostgreSQL roles: %w", err)
 	}
