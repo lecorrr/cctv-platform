@@ -206,6 +206,7 @@ jobs:
         if: failure()
         run: |
           sudo tail -n 50 /etc/cctv-platform/k3s.log || true
+          sudo journalctl --unit k3s --lines 100 --no-pager || true
           sudo -E kubectl get pods,pvc --all-namespaces --output wide || true
           sudo -E kubectl get events --all-namespaces --sort-by .lastTimestamp | tail -n 60 || true
           for pod in $(sudo -E kubectl --namespace cctv get pods --output name); do

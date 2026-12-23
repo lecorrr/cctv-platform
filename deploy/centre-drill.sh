@@ -3,6 +3,7 @@
 # that the centre gets everything afterwards.
 set -eu
 cd "$(dirname "$0")/.."
+. deploy/expect.sh
 
 site() { docker compose --profile demo --progress quiet "$@"; }
 centre() { docker compose --env-file .env.centre --progress quiet "$@"; }
@@ -28,25 +29,6 @@ compare() {
     [ "$here" = "$there" ] && echo "equal: ${here%|*} alerts"
 }
 watched() { query site "SELECT string_agg(plate, ' ') FROM watch_entries WHERE centre_user IS NOT NULL AND removed_at IS NULL"; }
-
-# expect WHAT PATTERN COMMAND tries for a minute until the output of the command contains the pattern.
-expect() {
-    printf '  %s ... ' "$1"
-    deadline=$(($(date +%s) + 60))
-    while :; do
-        output=$("$3") || true
-        if printf '%s' "$output" | grep -Eq "$2"; then
-            echo "ok"
-            return
-        fi
-        if [ "$(date +%s)" -ge "$deadline" ]; then
-            echo "FAILED"
-            printf '%s\n' "$output" | grep . | tail -n 3
-            exit 1
-        fi
-        sleep 2
-    done
-}
 
 line=cctv-platform_outside
 connect() {

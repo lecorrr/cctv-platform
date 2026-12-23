@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 . deploy/platform.sh
+. deploy/expect.sh
 
 opcli() { run opcli "$@" < /dev/null 2>&1; }
 status() { run ctl status < /dev/null 2> /dev/null; }
@@ -23,25 +24,6 @@ stream_grows() {
     sleep 3
     after=$(status | awk 'NR == 1 { print $1 }')
     [ "$after" -gt "$before" ] && echo "from $before to $after"
-}
-
-# expect WHAT PATTERN COMMAND tries for a minute until the output of the command contains the pattern.
-expect() {
-    printf '  %s ... ' "$1"
-    deadline=$(($(date +%s) + 60))
-    while :; do
-        output=$("$3") || true
-        if printf '%s' "$output" | grep -Eq "$2"; then
-            echo "ok"
-            return
-        fi
-        if [ "$(date +%s)" -ge "$deadline" ]; then
-            echo "FAILED"
-            printf '%s\n' "$output" | grep . | tail -n 3
-            exit 1
-        fi
-        sleep 2
-    done
 }
 
 # balance says how many detections more than the stream the two databases have, when nothing is under way. They may have

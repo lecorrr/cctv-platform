@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.2, 2026-12-23
+
+What the first run on k3s itself has shown.
+
+- Fixed: `install.sh --from-backup` stopped with "image not found" on a new server. Kubernetes answers before it has
+  loaded the images, and the script now waits for the one that it needs at once.
+- Fixed: while PostgreSQL was away, the API said so at once in Docker Compose, but only after up to two minutes in
+  Kubernetes, which refuses connections to a service without a pod only now and then. Every connection to PostgreSQL now
+  has five seconds, as those to the other databases had before. `cctv status` took a minute, and takes five seconds too.
+- Fixed: `mediamtx`, `uplink` and `toolbox` may reach cameras at any address, and so their packets to a service without a
+  pod left the server. A cluster with other addresses than k3s needs the new value `serviceNetwork`.
+- The drills fail when the right answer takes longer than a minute.
+
 ## 0.6.1, 2026-12-23
 
 - Fixed: the platform did not start on a machine whose other projects had used up the addresses that Docker gives to
