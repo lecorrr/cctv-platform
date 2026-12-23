@@ -26,6 +26,7 @@ import (
 
 	"github.com/lecorrr/cctv-platform/internal/access"
 	"github.com/lecorrr/cctv-platform/internal/alert"
+	"github.com/lecorrr/cctv-platform/internal/audit"
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
 	"github.com/lecorrr/cctv-platform/internal/detection"
 	"github.com/lecorrr/cctv-platform/internal/gen/operatorapi"
@@ -478,9 +479,7 @@ func TestAuditLogVerification(t *testing.T) {
 	auditor := i.signIn("auditor")
 	head, err := i.owner.AuditHead(t.Context())
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-	require.NoError(t, operator.KeepAuditHead(ctx, i.deps))
+	i.keepAuditHead()
 
 	status, answer := i.call(auditor, "GET", "/v1/audit-records/verification", nil)
 	require.Equal(t, http.StatusOK, status)
@@ -490,6 +489,24 @@ func TestAuditLogVerification(t *testing.T) {
 	require.NoError(t, i.db.Exec(`DELETE FROM audit_records WHERE seq > 3`))
 	_, answer = i.call(auditor, "GET", "/v1/audit-records/verification", nil)
 	assert.Equal(t, false, answer["valid"], "the records after the third were cut off and replaced: %v", answer)
+
+	// The log grows on until it is longer than it was, and the service starts again in between.
+	for range 2 {
+		i.keepAuditHead()
+		for range head.Seq {
+			require.NoError(t, i.owner.RecordAudit(t.Context(), audit.Entry{Actor: "somebody", Action: audit.AuditRead}))
+		}
+	}
+	_, answer = i.call(auditor, "GET", "/v1/audit-records/verification", nil)
+	assert.Equal(t, false, answer["valid"], "it is not forgotten that records were cut off: %v", answer)
+}
+
+// keepAuditHead is what a service does about the audit log in the first moments after its start.
+func (i *installation) keepAuditHead() {
+	i.t.Helper()
+	ctx, cancel := context.WithTimeout(i.t.Context(), 500*time.Millisecond)
+	defer cancel()
+	require.NoError(i.t, operator.KeepAuditHead(ctx, i.deps))
 }
 
 // follow opens the alert stream and returns its events.

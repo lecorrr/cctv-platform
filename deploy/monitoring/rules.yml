@@ -110,6 +110,15 @@ groups:
           summary: "The disk is full in three days or sooner"
           first_step: "Shorten RECORDINGS_MAX_AGE, or add a disk. When it is full, the databases stop."
 
+  - name: records
+    rules:
+      - alert: AuditLogBroken
+        expr: max(audit_log_broken) == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "The audit log no longer has a record that it had: somebody has rewritten it, or the database is an older copy"
+          first_step: "\"cctvctl audit verify\" names the record. The backups have the log as it was."
+
   - name: licence and exchange
     rules:
       - alert: LicenceEnds

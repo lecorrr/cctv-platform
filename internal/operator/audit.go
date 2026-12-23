@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
 	"github.com/lecorrr/cctv-platform/internal/audit"
 	"github.com/lecorrr/cctv-platform/internal/bus"
 	"github.com/lecorrr/cctv-platform/internal/gen/operatorapi"
@@ -89,19 +92,24 @@ func describeAudit(r audit.Record) (operatorapi.AuditRecord, error) {
 
 const headInterval = time.Minute
 
+var auditLogBroken = promauto.NewGauge(prometheus.GaugeOpts{
+	Name: "audit_log_broken", Help: "1 while the audit log no longer has the record whose hash was copied last.",
+})
+
 // KeepAuditHead copies the head of the audit log to NATS whenever it has moved. Whoever cuts records off the end
 // of the table has to change the copy too, in another system with other credentials.
 func KeepAuditHead(ctx context.Context, deps Dependencies) error {
-	var published int64
 	for {
-		head, err := deps.Store.AuditHead(ctx)
-		if err == nil && head.Seq > published {
-			if err = bus.PublishAuditHead(ctx, deps.Stream, head); err == nil {
-				published = head.Seq
-			}
-		}
-		if err != nil && ctx.Err() == nil {
+		problem, err := copyAuditHead(ctx, deps)
+		switch {
+		case ctx.Err() != nil:
+		case err != nil:
 			deps.Log.Warn("cannot copy the audit head", "error", err)
+		case problem != "":
+			deps.Log.Error("the audit log was tampered with", "problem", problem)
+			auditLogBroken.Set(1)
+		default:
+			auditLogBroken.Set(0)
 		}
 		select {
 		case <-ctx.Done():
@@ -109,4 +117,26 @@ func KeepAuditHead(ctx context.Context, deps Dependencies) error {
 		case <-time.After(headInterval):
 		}
 	}
+}
+
+// copyAuditHead leaves the last copy alone when the log does not have that record any more: it is what gives the
+// change away, also after the log has grown on.
+func copyAuditHead(ctx context.Context, deps Dependencies) (problem string, err error) {
+	copied, err := bus.LastAuditHead(ctx, deps.Stream)
+	if err != nil {
+		return "", err
+	}
+	newest, err := deps.Store.AuditHead(ctx)
+	if err != nil {
+		return "", err
+	}
+	shown, err := deps.Store.AuditRecordHash(ctx, copied.Seq)
+	if err != nil {
+		return "", err
+	}
+	witness := audit.Witness{Seen: copied}
+	if _, problem := witness.Look(newest, shown); problem != "" || newest.Seq == copied.Seq {
+		return problem, nil
+	}
+	return "", bus.PublishAuditHead(ctx, deps.Stream, newest)
 }

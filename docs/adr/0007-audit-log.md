@@ -14,6 +14,9 @@ when the person who wants to hide something can write to the database.
 - Cutting records off the end leaves a valid chain. So the hash of the newest record is copied to
   a NATS stream every minute, in another system with other credentials. That stream refuses
   deletes and purges.
+- Before the next copy, the log has to show the record that was copied last. If it cannot, that copy
+  stays the last one and an alarm goes off. Otherwise the cut would be forgotten as soon as the log is
+  longer than it was, or when the service starts again.
 - A search is recorded with its reason before it runs. If the record cannot be written, the
   search does not run. Changes are recorded in the same transaction as the change itself.
 - The services can only add records. A trigger refuses every change, and whoever has the right to

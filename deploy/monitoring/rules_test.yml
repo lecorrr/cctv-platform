@@ -262,3 +262,17 @@ tests:
             exp_annotations:
               summary: The audit log of the site Kyiv is another one than before
               first_step: Ask whether its database was restored. If not, somebody has rewritten the log.
+
+  - name: an audit log that was cut
+    interval: 1m
+    input_series:
+      - { series: 'audit_log_broken{service="api"}', values: "0x10 1x20" }
+    alert_rule_test:
+      - { eval_time: 10m, alertname: AuditLogBroken }
+      - eval_time: 12m
+        alertname: AuditLogBroken
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "The audit log no longer has a record that it had: somebody has rewritten it, or the database is an older copy"
+              first_step: '"cctvctl audit verify" names the record. The backups have the log as it was.'
