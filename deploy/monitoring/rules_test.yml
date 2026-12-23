@@ -1,0 +1,264 @@
+# promtool test rules rules_test.yml
+rule_files: [rules.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: everything runs
+    interval: 1m
+    input_series: &running
+      - { series: 'up{job="services", service="ingest"}', values: "1x120" }
+      - { series: 'up{job="services", service="indexer"}', values: "1x120" }
+      - { series: 'up{job="services", service="alerter"}', values: "1x120" }
+      - { series: 'up{job="services", service="recorder"}', values: "1x120" }
+      - { series: 'up{job="services", service="api"}', values: "1x120" }
+      - { series: 'up{job="services", service="centre"}', values: "1x120" }
+      - { series: 'up{job="services", service="uplink"}', values: "1x120" }
+      - { series: 'up{job="mediamtx", service="mediamtx"}', values: "1x120" }
+    alert_rule_test:
+      - { eval_time: 1h, alertname: ServiceAway }
+
+  - name: one service does not answer, one is gone, and one of two is enough
+    interval: 1m
+    input_series:
+      - { series: 'up{service="ingest", instance="a"}', values: "1x120" }
+      - { series: 'up{service="ingest", instance="b"}', values: "0x120" }
+      - { series: 'up{service="indexer"}', values: "1x30 0x90" }
+      - { series: 'up{service="alerter"}', values: "1x30 stale" }
+      - { series: 'up{service="recorder"}', values: "1x120" }
+      - { series: 'up{service="api"}', values: "1x120" }
+      - { series: 'up{service="centre"}', values: "1x120" }
+      - { series: 'up{service="uplink"}', values: "1x120" }
+      - { series: 'up{service="mediamtx"}', values: "1x120" }
+    alert_rule_test:
+      - { eval_time: 30m, alertname: ServiceAway }
+      - eval_time: 40m
+        alertname: ServiceAway
+        exp_alerts:
+          - exp_labels: { severity: critical, service: indexer }
+            exp_annotations:
+              summary: indexer does not run
+              first_step: 'Read its log. What stops with it is in ARCHITECTURE.md, under "When something fails".'
+          - exp_labels: { severity: critical, service: alerter }
+            exp_annotations:
+              summary: alerter does not run
+              first_step: 'Read its log. What stops with it is in ARCHITECTURE.md, under "When something fails".'
+
+  - name: PostgreSQL is away for the alerter
+    interval: 1m
+    input_series:
+      - { series: 'service_has{service="alerter", what="postgres"}', values: "1x10 0x20 1x30" }
+      - { series: 'service_has{service="alerter", what="nats"}', values: "1x60" }
+    alert_rule_test:
+      - { eval_time: 10m, alertname: ServiceLacksSomething }
+      - eval_time: 20m
+        alertname: ServiceLacksSomething
+        exp_alerts:
+          - exp_labels: { severity: critical, service: alerter, what: postgres }
+            exp_annotations:
+              summary: alerter runs without postgres
+              first_step: Look whether postgres runs. The service goes on by itself when it is back.
+      - { eval_time: 40m, alertname: ServiceLacksSomething }
+
+  - name: errors in a log
+    interval: 1m
+    input_series:
+      - { series: 'log_messages_total{service="api", level="ERROR"}', values: "0x30 1+1x30" }
+      - { series: 'log_messages_total{service="alerter", level="WARN"}', values: "0+10x60" }
+    alert_rule_test:
+      - { eval_time: 30m, alertname: ErrorsInTheLog }
+      - eval_time: 46m
+        alertname: ErrorsInTheLog
+        exp_alerts:
+          - exp_labels: { severity: warning, service: api }
+            exp_annotations: { summary: api logged 15 errors in 15 minutes, first_step: Read its log. }
+
+  - name: a tenth of the requests fails, then one in a hundred
+    interval: 1m
+    input_series:
+      - { series: 'api_request_seconds_count{operation="ListAlerts", status="200"}', values: "0+90x60 5500+99x60" }
+      - { series: 'api_request_seconds_count{operation="ListAlerts", status="503"}', values: "0+10x60 601+1x60" }
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ApiFails
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: 10% of the requests of operators fail
+              first_step: '"cctvctl status" shows which database does not answer.'
+      - { eval_time: 90m, alertname: ApiFails }
+
+  - name: detections are lost or put aside
+    interval: 1m
+    input_series:
+      - { series: 'consumer_lost_messages_total{consumer="index-events"}', values: "0x30 40x90" }
+      - { series: 'consumer_messages_total{consumer="raise-alerts", result="dead_letter"}', values: "0x30 1x90" }
+      - { series: 'consumer_messages_total{consumer="raise-alerts", result="done"}', values: "0+100x120" }
+      - { series: 'consumer_pending_messages{consumer="index-events"}', values: "0x30 30000x60 10x30" }
+    alert_rule_test:
+      - { eval_time: 30m, alertname: DetectionsLost }
+      - eval_time: 40m
+        alertname: DetectionsLost
+        exp_alerts:
+          - exp_labels: { severity: critical, consumer: index-events }
+            exp_annotations:
+              summary: The stream was full and dropped detections that index-events had not read
+              first_step: Find out why the consumer was behind. Those detections are gone; DETECTIONS_MAX_BYTES gives more room.
+      - eval_time: 40m
+        alertname: DeadLetters
+        exp_alerts:
+          - exp_labels: { severity: warning, consumer: raise-alerts, result: dead_letter }
+            exp_annotations:
+              summary: raise-alerts put messages aside that it cannot process
+              first_step: '"cctvctl dead-letters list" shows them with the reason.'
+      - eval_time: 45m
+        alertname: ConsumerBehind
+        exp_alerts:
+          - exp_labels: { severity: warning, consumer: index-events }
+            exp_annotations:
+              summary: 30k messages wait for index-events
+              first_step: If its database runs, it catches up. If the number grows, the disk or the processor is too slow.
+      - { eval_time: 100m, alertname: ConsumerBehind }
+
+  - name: the devices fall silent, on a day when yesterday was busy
+    interval: 5m
+    input_series:
+      - { series: 'ingest_detections_total{result="accepted"}', values: "0+100x300 30000x100" }
+    alert_rule_test:
+      - { eval_time: 25h, alertname: NoDetections }
+      - eval_time: 26h
+        alertname: NoDetections
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: No device has reported a vehicle for half an hour, and yesterday they did at this time
+              first_step: Look at the network between the devices and this server.
+
+  - name: a site that is quiet every night
+    interval: 5m
+    input_series:
+      - { series: 'ingest_detections_total{result="accepted"}', values: "0+100x100 10000x188 10000+100x100 20000x188" }
+    alert_rule_test:
+      - { eval_time: 36h, alertname: NoDetections }
+
+  - name: every fiftieth alert is late
+    interval: 1m
+    input_series:
+      - { series: 'alert_delay_seconds_bucket{le="1.0"}', values: "0+49x60 2940+50x60" }
+      - { series: 'alert_delay_seconds_count', values: "0+50x120" }
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AlertsAreLate
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Only 98% of the alerts were there within a second
+              first_step: '"cctvctl status" shows whether detections wait for the watchlist.'
+      - { eval_time: 100m, alertname: AlertsAreLate }
+
+  - name: a camera drops out, and an alert has no video
+    interval: 1m
+    input_series:
+      - { series: 'cameras_with_video{service="recorder"}', values: "4x60" }
+      - { series: 'cameras_recorded{service="recorder"}', values: "4x10 3x50" }
+      - { series: 'alert_videos_total{state="missing"}', values: "0x20 2x40" }
+      - { series: 'alert_videos_total{state="stored"}', values: "0+5x60" }
+    alert_rule_test:
+      - { eval_time: 15m, alertname: CamerasNotRecorded }
+      - eval_time: 30m
+        alertname: CamerasNotRecorded
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations: { summary: 1 cameras are not recorded, first_step: '"cctvctl camera list" says which ones and why.' }
+      - eval_time: 30m
+        alertname: VideosMissing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: 2 alerts of the last hour have no video
+              first_step: The camera was not recorded at that time, see CamerasNotRecorded.
+
+  - name: a disk that will be full the day after tomorrow, and one that has room
+    interval: 5m
+    input_series:
+      - { series: 'video_folder_size_bytes{service="recorder", disk="small"}', values: "1000x200" }
+      - { series: 'video_folder_free_bytes{service="recorder", disk="small"}', values: "360-0.5x200" }
+      - { series: 'video_folder_size_bytes{service="recorder", disk="large"}', values: "1000x200" }
+      - { series: 'video_folder_free_bytes{service="recorder", disk="large"}', values: "900-0.5x200" }
+      - { series: 'video_folder_size_bytes{service="recorder", disk="full"}', values: "1000x200" }
+      - { series: 'video_folder_free_bytes{service="recorder", disk="full"}', values: "50x200" }
+    alert_rule_test:
+      - eval_time: 10h
+        alertname: DiskFills
+        exp_alerts:
+          - exp_labels: { severity: critical, service: recorder, disk: small }
+            exp_annotations: &disk
+              summary: The disk is full in three days or sooner
+              first_step: Shorten RECORDINGS_MAX_AGE, or add a disk. When it is full, the databases stop.
+          - exp_labels: { severity: critical, service: recorder, disk: full }
+            exp_annotations: *disk
+
+  - name: a site alone, with a licence for a year
+    interval: 1m
+    input_series:
+      - { series: 'licence_days_left{service="api"}', values: "300x60" }
+      - { series: 'uplink_joined{service="uplink"}', values: "0x60" }
+      - { series: 'uplink_connected{service="uplink"}', values: "0x60" }
+      - { series: 'uplink_certificate_days_left{service="uplink"}', values: "0x60" }
+    alert_rule_test:
+      - { eval_time: 50m, alertname: LicenceEnds }
+      - { eval_time: 50m, alertname: CentreAway }
+      - { eval_time: 50m, alertname: CertificateEnds }
+
+  - name: a site whose centre is away for long
+    interval: 1m
+    input_series:
+      - { series: 'licence_days_left{service="api"}', values: "12.4x60" }
+      - { series: 'uplink_joined{service="uplink"}', values: "1x60" }
+      - { series: 'uplink_connected{service="uplink"}', values: "1x10 0x50" }
+      - { series: 'uplink_certificate_days_left{service="uplink"}', values: "40x60" }
+    alert_rule_test:
+      - { eval_time: 20m, alertname: CentreAway }
+      - eval_time: 30m
+        alertname: CentreAway
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: This site is not in touch with its centre
+              first_step: '"cctvctl uplink show" says why. The site goes on alone, and nothing is lost.'
+      - eval_time: 30m
+        alertname: CertificateEnds
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: The certificate of this site was not renewed
+              first_step: Bring the site in touch with its centre. After the last day it has to join again.
+      - eval_time: 30m
+        alertname: LicenceEnds
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: The licence, the trial or the time of grace ends in 12 days
+              first_step: '"cctvctl licence request" makes the file that the vendor needs.'
+
+  - name: a centre with two sites
+    interval: 1m
+    input_series:
+      - { series: 'centre_site_online{site="Kyiv"}', values: "1x60" }
+      - { series: 'centre_site_online{site="Lviv"}', values: "1x10 0x50" }
+      - { series: 'centre_site_log_broken{site="Kyiv"}', values: "0x30 1x30" }
+      - { series: 'centre_site_log_broken{site="Lviv"}', values: "0x60" }
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: SiteSilent
+        exp_alerts:
+          - exp_labels: { severity: warning, site: Lviv }
+            exp_annotations:
+              summary: The site Lviv has not called
+              first_step: Ask the site for the output of "cctvctl uplink show".
+      - eval_time: 40m
+        alertname: SiteLogBroken
+        exp_alerts:
+          - exp_labels: { severity: critical, site: Kyiv }
+            exp_annotations:
+              summary: The audit log of the site Kyiv is another one than before
+              first_step: Ask whether its database was restored. If not, somebody has rewritten the log.

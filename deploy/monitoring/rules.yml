@@ -1,0 +1,146 @@
+# What somebody has to do something about. Each alert says what to do first. The tests are in rules_test.yml.
+groups:
+  - name: services
+    rules:
+      # A service that is gone leaves no "up" behind, so this starts from the list of those that there must be.
+      - alert: ServiceAway
+        expr: |
+          (
+              label_replace(vector(1), "service", "ingest", "", "")
+            or label_replace(vector(1), "service", "indexer", "", "")
+            or label_replace(vector(1), "service", "alerter", "", "")
+            or label_replace(vector(1), "service", "recorder", "", "")
+            or label_replace(vector(1), "service", "api", "", "")
+            or label_replace(vector(1), "service", "centre", "", "")
+            or label_replace(vector(1), "service", "uplink", "", "")
+            or label_replace(vector(1), "service", "mediamtx", "", "")
+          )
+          unless on (service) (up == 1)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} does not run"
+          first_step: "Read its log. What stops with it is in ARCHITECTURE.md, under \"When something fails\"."
+      - alert: ServiceLacksSomething
+        expr: min by (service, what) (service_has) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} runs without {{ $labels.what }}"
+          first_step: "Look whether {{ $labels.what }} runs. The service goes on by itself when it is back."
+      - alert: ErrorsInTheLog
+        expr: sum by (service) (increase(log_messages_total{level="ERROR"}[15m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} logged {{ $value | printf \"%.0f\" }} errors in 15 minutes"
+          first_step: "Read its log."
+      - alert: ApiFails
+        expr: |
+          sum(rate(api_request_seconds_count{status=~"5.."}[10m]))
+            / sum(rate(api_request_seconds_count[10m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the requests of operators fail"
+          first_step: "\"cctvctl status\" shows which database does not answer."
+
+  - name: detections
+    rules:
+      - alert: DetectionsLost
+        expr: increase(consumer_lost_messages_total[1h]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The stream was full and dropped detections that {{ $labels.consumer }} had not read"
+          first_step: "Find out why the consumer was behind. Those detections are gone; DETECTIONS_MAX_BYTES gives more room."
+      - alert: DeadLetters
+        expr: increase(consumer_messages_total{result="dead_letter"}[1h]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.consumer }} put messages aside that it cannot process"
+          first_step: "\"cctvctl dead-letters list\" shows them with the reason."
+      - alert: ConsumerBehind
+        expr: max by (consumer) (consumer_pending_messages) > 20000
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} messages wait for {{ $labels.consumer }}"
+          first_step: "If its database runs, it catches up. If the number grows, the disk or the processor is too slow."
+      - alert: NoDetections
+        expr: |
+          sum(rate(ingest_detections_total{result="accepted"}[15m])) == 0
+            and sum(rate(ingest_detections_total{result="accepted"}[15m] offset 1d)) > 0
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "No device has reported a vehicle for half an hour, and yesterday they did at this time"
+          first_step: "Look at the network between the devices and this server."
+      # The promise to the operators: 99 of 100 alerts are there within a second.
+      - alert: AlertsAreLate
+        expr: |
+          sum(rate(alert_delay_seconds_bucket{le="1.0"}[15m]))
+            / sum(rate(alert_delay_seconds_count[15m])) < 0.99
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the alerts were there within a second"
+          first_step: "\"cctvctl status\" shows whether detections wait for the watchlist."
+
+  - name: video
+    rules:
+      - alert: CamerasNotRecorded
+        expr: max(cameras_with_video) - max(cameras_recorded) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} cameras are not recorded"
+          first_step: "\"cctvctl camera list\" says which ones and why."
+      - alert: VideosMissing
+        expr: sum(increase(alert_videos_total{state="missing"}[1h])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} alerts of the last hour have no video"
+          first_step: "The camera was not recorded at that time, see CamerasNotRecorded."
+      - alert: DiskFills
+        expr: |
+          video_folder_free_bytes / video_folder_size_bytes < 0.10
+            or predict_linear(video_folder_free_bytes[6h], 3 * 86400) < 0 and video_folder_free_bytes / video_folder_size_bytes < 0.40
+        for: 30m
+        labels: { severity: critical }
+        annotations:
+          summary: "The disk is full in three days or sooner"
+          first_step: "Shorten RECORDINGS_MAX_AGE, or add a disk. When it is full, the databases stop."
+
+  - name: licence and exchange
+    rules:
+      - alert: LicenceEnds
+        expr: max(licence_days_left) < 30
+        labels: { severity: warning }
+        annotations:
+          summary: "The licence, the trial or the time of grace ends in {{ $value | printf \"%.0f\" }} days"
+          first_step: "\"cctvctl licence request\" makes the file that the vendor needs."
+      - alert: CentreAway
+        expr: max(uplink_joined) == 1 and max(uplink_connected) == 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "This site is not in touch with its centre"
+          first_step: "\"cctvctl uplink show\" says why. The site goes on alone, and nothing is lost."
+      - alert: CertificateEnds
+        expr: max(uplink_joined) == 1 and max(uplink_certificate_days_left) < 60
+        labels: { severity: warning }
+        annotations:
+          summary: "The certificate of this site was not renewed"
+          first_step: "Bring the site in touch with its centre. After the last day it has to join again."
+      - alert: SiteSilent
+        expr: centre_site_online == 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "The site {{ $labels.site }} has not called"
+          first_step: "Ask the site for the output of \"cctvctl uplink show\"."
+      - alert: SiteLogBroken
+        expr: centre_site_log_broken == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "The audit log of the site {{ $labels.site }} is another one than before"
+          first_step: "Ask whether its database was restored. If not, somebody has rewritten the log."

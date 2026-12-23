@@ -12,15 +12,15 @@ grep -q '^DEMO_DEVICE_KEY=' .env 2> /dev/null || {
     echo "Start the demo first: make demo" >&2
     exit 1
 }
-if [ ! -e .env.centre ]; then
-    ENV_FILE=.env.centre PROJECT=cctv-centre deploy/secrets.sh
-    # The same ports as the first installation, on another address of this machine.
-    sed -i 's/_BIND=127\.0\.0\.1$/_BIND=127.0.0.2/' .env.centre
+ENV_FILE=.env.centre PROJECT=cctv-centre deploy/secrets.sh
+# The same ports as the first installation, on another address of this machine.
+sed -i 's/_BIND=127\.0\.0\.1$/_BIND=127.0.0.2/' .env.centre
+if ! grep -q '^COMPOSE_FILE=' .env.centre; then
     printf 'COMPOSE_PROJECT_NAME=cctv-centre\nCOMPOSE_FILE=compose.yaml:deploy/centre/compose.yaml\n' >> .env.centre
 fi
 sed -i '/^VERSION=/d' .env.centre
 sed -n '/^VERSION=/p' .env >> .env.centre
-centre up --detach --wait --remove-orphans api centre
+centre up --detach --wait --remove-orphans api centre prometheus
 
 centrectl centre show < /dev/null > /dev/null 2>&1 || centrectl centre make -address centre.demo:4443 < /dev/null
 if ! site uplink show < /dev/null > /dev/null 2>&1; then

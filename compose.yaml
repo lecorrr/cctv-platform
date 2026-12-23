@@ -273,6 +273,65 @@ services:
       EXCHANGE_SECRET: ${EXCHANGE_SECRET:?run make secrets}
     networks: [backend, outside]
 
+  # Collects the metrics of the services and raises the alarms of deploy/monitoring/rules.yml. "cctvctl status" shows
+  # them.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=2GB
+    restart: unless-stopped
+    mem_limit: 512m
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - prometheus:/prometheus
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/monitoring/rules.yml:/etc/prometheus/rules.yml:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "promtool", "check", "healthy"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    logging: *logging
+
+  # The dashboard for the administrator, see "make monitoring". Everything in it comes from files, so it keeps nothing.
+  grafana:
+    image: grafana/grafana:13.4.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    mem_limit: 768m
+    user: "472:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?run make secrets}
+    volumes:
+      - ./deploy/monitoring/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./deploy/monitoring/grafana/datasource.yml:/etc/grafana/provisioning/datasources/platform.yml:ro
+      - ./deploy/monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/platform.yml:ro
+      - ./deploy/monitoring/dashboards:/etc/grafana/dashboards:ro
+    tmpfs:
+      - /tmp
+      - /var/lib/grafana:uid=472,mode=0700
+    networks: [backend, edge]
+    ports:
+      - "${GRAFANA_BIND:?run make secrets}:8484:3000"
+    depends_on:
+      prometheus: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "--silent", "--fail", "--output", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    logging: *logging
+
   # docker compose run --rm ctl COMMAND
   ctl:
     <<: *program
@@ -283,6 +342,7 @@ services:
       CAMERA_SECRET: ${CAMERA_SECRET}
       EXCHANGE_SECRET: ${EXCHANGE_SECRET}
       VIDEO_FOLDER: /videos
+      PROMETHEUS_URL: http://prometheus:9090
       DEMO_CAMERA_HOST: camsim:8090
       DEMO_CAMERA_PASSWORD: ${DEMO_CAMERA_PASSWORD:-}
       TZ: ${TZ:-Europe/Kyiv}
@@ -351,3 +411,4 @@ volumes:
   qdrant:
   recordings:
   videos:
+  prometheus:

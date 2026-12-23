@@ -7,6 +7,8 @@ CENTRE := docker compose --env-file .env.centre
 VENDOR := docker run --rm --interactive --network none --user "$$(id -u):$$(id -g)" --volume "$(CURDIR)/.vendor:/vendor" --workdir /vendor cctv-platform-vendor
 OURS := label=com.docker.compose.project
 TEST_COMPOSE := docker compose --file test/compose.yaml
+PROMETHEUS := $(shell sed -n 's|.* image: \(prom/prometheus:.*\)|\1|p' compose.yaml)
+PROMTOOL := docker run --rm --network none --entrypoint promtool
 
 PLATE ?=
 MATCH ?= similar
@@ -22,6 +24,7 @@ help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: secrets image up demo alerts cameras discover video search audit licence smoke drill status logs ps down destroy
+.PHONY: monitoring
 .PHONY: centre centre-alerts centre-search centre-sites centre-drill centre-destroy
 secrets: ## create .env with random passwords, or add what an update needs
 	@deploy/secrets.sh
@@ -96,18 +99,22 @@ centre-destroy: ## delete the centre of the demo; the site leaves it
 	@$(MAKE) --no-print-directory remove PROJECT=cctv-centre
 	rm -f .env.centre
 
-status: ## compare the stream with the search databases
+status: ## compare the stream with the search databases, and show the alarms
 	@$(RUN) ctl status
+
+monitoring: ## start the dashboard with the metrics and the alarms
+	docker compose up --detach --wait grafana
+	@echo "http://$$(sed -n 's/^GRAFANA_BIND=//p' .env):8484, the user is admin and the password is GRAFANA_PASSWORD in .env"
 
 logs: ## follow the logs of the services
 	docker compose logs --follow --tail 50 ingest indexer alerter recorder api centre uplink mediamtx
 
 ps: ## show the state of the containers
-	docker compose --profile demo ps
+	docker compose --profile '*' ps
 
 down: ## stop everything and keep the data
-	@if [ -e .env.centre ]; then $(CENTRE) down; fi
-	docker compose --profile demo down
+	@if [ -e .env.centre ]; then $(CENTRE) --profile '*' down; fi
+	docker compose --profile '*' down
 
 destroy: ## stop everything and delete the data and the passwords
 	@$(MAKE) --no-print-directory remove PROJECT=cctv-centre
@@ -121,8 +128,8 @@ remove:
 	docker volume ls --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker volume rm
 	docker network ls --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker network rm
 
-.PHONY: check lint lint-contracts breaking test test-integration generate bench
-check: lint lint-contracts test ## lint and run the tests that need no databases
+.PHONY: check lint lint-contracts breaking test test-alarms test-integration generate bench
+check: lint lint-contracts test test-alarms ## lint and run the tests that need no databases
 
 lint: ## lint the code
 	$(GOLANGCI) run
@@ -136,6 +143,10 @@ breaking: ## compare the events with those of another commit: AGAINST=main
 
 test: ## run the tests that need no databases
 	go test -race ./...
+
+test-alarms: ## check the alarms against made-up metrics
+	$(PROMTOOL) --volume "$(CURDIR)/deploy/monitoring:/etc/prometheus:ro" --workdir /etc/prometheus $(PROMETHEUS) check config prometheus.yml
+	$(PROMTOOL) --volume "$(CURDIR)/deploy/monitoring:/etc/prometheus:ro" --workdir /etc/prometheus $(PROMETHEUS) test rules rules_test.yml
 
 test-integration: ## run all tests against real databases in containers
 	$(TEST_COMPOSE) up --detach --wait
