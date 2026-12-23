@@ -18,7 +18,8 @@ echo "The simulator reports 20 vehicles a second from 12 cameras, and four of th
 cat <<'TEXT'
 Next:
 
-  make alerts                          live alerts, as the supervisor olena
+  make page                            where the page for operators is, and its password
+  make alerts                          live alerts in the terminal, as the supervisor olena
   LOGIN=andrii make alerts             the same as an operator who has the Bridge cameras only
   make video                           the video of the newest alert, saved to alert.mp4
   make cameras                         the cameras, and since when they are recorded
