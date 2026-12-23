@@ -13,6 +13,7 @@ What the first run on k3s itself has shown.
   pod left the server. A cluster with other addresses than k3s needs the new value `serviceNetwork`.
 - Fixed: the page said that there is no recording of a vehicle that passed in the first ten seconds after a camera came
   back. It now plays the part of the recording that shows the vehicle.
+- Fixed: a video stood still on its last picture when the camera had dropped out before the vehicle came.
 - The drills fail when the right answer takes longer than a minute.
 
 ## 0.6.1, 2026-12-23

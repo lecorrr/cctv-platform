@@ -121,6 +121,15 @@ try {
   await dialog.getByRole("button", { name: "Закрити" }).click();
   step("after a gap it plays from where the recording begins");
 
+  // As if the camera had dropped out before the vehicle came.
+  await page.unrouteAll();
+  await page.route("**/recordings/playback", (route) => route.continue({ postData: { ...route.request().postDataJSON(), seconds: 3 } }));
+  await recordings.nth(found - 1).click();
+  await plays(page, "dialog");
+  await dialog.getByRole("button", { name: "Закрити" }).click();
+  await page.unrouteAll();
+  step("a video that ends before the vehicle comes plays from its beginning");
+
   await page.getByRole("button", { name: "Розшук" }).click();
   const row = shown.locator("tr", { has: page.getByRole("img", { name: "KA0777AK" }) });
   await shown.getByLabel("Номер").fill("ка 0777 ак");

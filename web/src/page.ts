@@ -32,12 +32,16 @@ export async function during(page: Page, button: HTMLButtonElement, work: () => 
 
 /**
  * A player for a video that came with the session's token, which an address in a video element could not carry. It begins
- * two seconds before the moment that matters, and the rest is to the left of it.
+ * two seconds before the moment that matters, and the rest is to the left of it. When the camera dropped out before that
+ * moment it plays all there is: a player that is sent behind the end stands still.
  */
 export function player(video: Blob, secondsBefore: number): HTMLVideoElement {
   const address = URL.createObjectURL(video);
   const element = h("video", { src: address, controls: true, autoplay: true, muted: true, loop: true, playsInline: true });
-  element.addEventListener("loadedmetadata", () => { element.currentTime = Math.max(0, secondsBefore - 2); }, { once: true });
+  element.addEventListener("loadedmetadata", () => {
+    const start = secondsBefore - 2;
+    if (start > 0 && start < element.duration - 1) element.currentTime = start;
+  }, { once: true });
   element.addEventListener("emptied", () => URL.revokeObjectURL(address));
   return element;
 }
