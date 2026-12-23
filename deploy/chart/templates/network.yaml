@@ -82,7 +82,7 @@ spec:
     {{- end }}
     {{- end }}
     {{- if has $server $outside }}
-    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [{{ $.Values.clusterNetwork }}] } }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [{{ $.Values.clusterNetwork }}, {{ $.Values.serviceNetwork }}] } }]
     {{- end }}
 {{- end }}
 {{- end }}

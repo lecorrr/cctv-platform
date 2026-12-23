@@ -19,6 +19,7 @@
     "backupFolder": { "type": "string", "pattern": "^$|^/" },
     "grafana": { "type": "boolean" },
     "clusterNetwork": { "type": "string", "pattern": "^[0-9.]+/[0-9]+$" },
+    "serviceNetwork": { "type": "string", "pattern": "^[0-9.]+/[0-9]+$" },
     "ingressNamespace": { "type": "string", "minLength": 1 },
     "storage": {
       "type": "object", "additionalProperties": false,

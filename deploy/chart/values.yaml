@@ -30,8 +30,10 @@ backupFolder: ""
 # The dashboard with the metrics. NOTES.txt says how to open it.
 grafana: true
 
-# The addresses of the pods. What may talk to the world outside still may not talk to them, except where a rule says so.
+# The addresses of the pods and of the services. What may talk to the world outside still may not talk to them, except
+# where a rule says so.
 clusterNetwork: 10.42.0.0/16
+serviceNetwork: 10.43.0.0/16
 # Where the ingress controller runs.
 ingressNamespace: kube-system
 

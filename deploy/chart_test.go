@@ -48,6 +48,14 @@ type resource struct {
 		PodSelector struct {
 			MatchLabels map[string]string `yaml:"matchLabels"`
 		} `yaml:"podSelector"`
+		Egress []struct {
+			To []struct {
+				IPBlock struct {
+					CIDR   string
+					Except []string
+				} `yaml:"ipBlock"`
+			}
+		}
 		VolumeName string                      `yaml:"volumeName"`
 		HostPath   struct{ Path, Type string } `yaml:"hostPath"`
 		Template   struct {
@@ -231,6 +239,23 @@ func TestEveryPodIsLockedIn(t *testing.T) {
 		}
 	}
 	assert.Greater(t, pods, 15)
+}
+
+// Packets for a service whose pod is away have to be refused here. As a part of the world outside they would leave the
+// server, and nobody would ever answer.
+func TestTheWorldOutsideIsNotTheCluster(t *testing.T) {
+	reach := 0
+	for _, r := range chart(t) {
+		for _, rule := range r.Spec.Egress {
+			for _, to := range rule.To {
+				if to.IPBlock.CIDR != "" {
+					reach++
+					assert.ElementsMatch(t, []string{"10.42.0.0/16", "10.43.0.0/16"}, to.IPBlock.Except, r.Metadata.Name)
+				}
+			}
+		}
+	}
+	assert.Equal(t, 3, reach, "MediaMTX, the uplink and the toolbox")
 }
 
 // Kubernetes does not let anybody change the place of a volume, so every folder for the backups has a volume of its own.
