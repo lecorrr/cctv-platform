@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1, 2026-12-23
+
+- Fixed: the platform did not start on a machine whose other projects had used up the addresses that Docker gives to
+  networks by itself, which is after about thirty of them. Its networks now bring their own, from the range that is
+  reserved for tests. `SUBNET` in `.env` changes them.
+- The first start after this update stops everything once, to exchange the networks. The data stays.
+- A proxy in front of the APIs that is named in `TRUSTED_PROXIES` as Docker's network now comes from `198.18.71.64/26`.
+
 ## 0.6.0, 2026-12-23
 
 A page for operators.

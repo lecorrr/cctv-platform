@@ -44,7 +44,8 @@ image: secrets .vendor/licence.pub ## build the image and select it in .env
 	@sed -i '/^VERSION=/d' .env && echo 'VERSION=$(VERSION)' >> .env
 
 up: image ## build and start the platform
-	@# After going back to an older version, the services that it does not have are the orphans.
+	@# Compose changes a network only if nobody else is connected to it, and it leaves out the simulator of the demo.
+	@deploy/networks.sh || { echo "Everything stops once, to get new networks. The data stays."; $(MAKE) --no-print-directory down; }
 	docker compose up --detach --wait --remove-orphans
 
 demo: up ## start the platform with a made-up site and traffic

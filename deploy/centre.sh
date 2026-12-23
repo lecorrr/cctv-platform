@@ -13,8 +13,8 @@ grep -q '^DEMO_DEVICE_KEY=' .env 2> /dev/null || {
     exit 1
 }
 ENV_FILE=.env.centre PROJECT=cctv-centre deploy/secrets.sh
-# The same ports as the first installation, on another address of this machine.
-sed -i 's/_BIND=127\.0\.0\.1$/_BIND=127.0.0.2/' .env.centre
+# The same ports as the first installation, on another address of this machine, and networks of its own.
+sed -i 's/_BIND=127\.0\.0\.1$/_BIND=127.0.0.2/; s/^SUBNET=198\.18\.71$/SUBNET=198.18.72/' .env.centre
 if ! grep -q '^COMPOSE_FILE=' .env.centre; then
     printf 'COMPOSE_PROJECT_NAME=cctv-centre\nCOMPOSE_FILE=compose.yaml:deploy/centre/compose.yaml\n' >> .env.centre
 fi

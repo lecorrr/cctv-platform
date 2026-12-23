@@ -439,15 +439,21 @@ services:
       camsim: { condition: service_healthy }
     logging: *logging
 
+# Docker chooses the addresses of about thirty networks by itself, and on a machine with many projects none is left. So
+# these bring their own.
 networks:
   # The databases can be reached by the services only, and cannot reach out.
   backend:
     internal: true
+    ipam: { config: [{ subnet: "${SUBNET:?run make secrets}.0/26" }] }
   edge:
+    ipam: { config: [{ subnet: "${SUBNET:?run make secrets}.64/26" }] }
   # From here the recording server reaches the cameras.
   cameras:
+    ipam: { config: [{ subnet: "${SUBNET:?run make secrets}.128/26" }] }
   # From here a site reaches its centre.
   outside:
+    ipam: { config: [{ subnet: "${SUBNET:?run make secrets}.192/26" }] }
 
 volumes:
   postgres:

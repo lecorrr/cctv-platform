@@ -58,3 +58,7 @@ services:
     volumes: ["../deploy/mediamtx/recorder.yml:/mediamtx.yml:ro"]
     tmpfs: /recordings
     ports: ["127.0.0.1:19997:9997", "127.0.0.1:19996:9996"]
+
+networks:
+  default:
+    ipam: { config: [{ subnet: 198.18.74.0/28 }] }

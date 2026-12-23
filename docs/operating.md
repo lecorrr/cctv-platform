@@ -12,7 +12,7 @@ the folder of the repository:
 | `cctv support` | `make support` |
 | `cctv dashboard` | `make monitoring` |
 | `cctv update FOLDER` | `git pull`, then `make up` |
-| `cctv rollback` | `git checkout v0.4.0`, then `make up` |
+| `cctv rollback` | `make down`, `git checkout v0.5.0`, then `make up` |
 | everything else, such as `cctv user add` | `docker compose run --rm ctl user add`, and `run --rm -T` when a file goes in or out |
 
 ## Installing
@@ -188,8 +188,7 @@ sudo cctv rollback
 ```
 
 The previous version works with the newer tables, so nothing has to be put back. It takes back the settings of the
-update too. With Docker Compose, `docker compose up --detach --remove-orphans` stops what is left of services that the
-older version does not have.
+update too. With Docker Compose, `make down` comes first, because an older version can have other services and networks.
 
 ## Licences
 

@@ -72,6 +72,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Other projects hold every network whose addresses Docker chooses
+        run: |
+          i=0
+          while docker network create "other$i" > /dev/null 2>&1; do i=$((i + 1)); done
+          echo "$i networks"
       - run: make demo
       - name: Alerts arrive, searches answer and the audit log is intact
         run: make smoke
