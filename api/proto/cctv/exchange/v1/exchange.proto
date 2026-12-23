@@ -1,0 +1,176 @@
+syntax = "proto3";
+
+package cctv.exchange.v1;
+
+import "cctv/events/v1/events.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/lecorrr/cctv-platform/internal/gen/exchangev1;exchangev1";
+
+// What a site and its centre ask each other, over the one connection that the site opens. The two are updated at their
+// own time, so a field is never removed or given another meaning.
+//
+// The site asks on sites.v1.<site_id>.status, .alerts, .watchlist and .certificate, the centre on
+// sites.v1.<site_id>.search. A failure comes in the headers Nats-Service-Error and Nats-Service-Error-Code: 400 when
+// the same question would fail again, 503 when it may be asked again later.
+
+message ReportStatusRequest {
+  // By the site's clock. A site without internet has nobody to set it right.
+  google.protobuf.Timestamp sent_at = 1;
+  string version = 2;
+  int32 cameras = 3;
+  int32 cameras_recorded = 4;
+  // Those of the recorded ones that send no video now.
+  int32 cameras_offline = 5;
+  string licence_state = 6;
+  // Alerts that the centre has not confirmed yet.
+  int32 alerts_waiting = 7;
+  google.protobuf.Timestamp certificate_until = 8;
+  // The newest record of the site's audit log.
+  AuditRecord audit_newest = 9;
+  // The record that the last answer asked for, as the log has it now. Absent before the first answer.
+  AuditRecord audit_shown = 10;
+}
+
+// A record of an audit log, by its number. Its hash covers all records before it, so a log that was rewritten, or a
+// database that was restored from a backup, does not have the same one.
+message AuditRecord {
+  int64 seq = 1;
+  bytes hash = 2;
+}
+
+message ReportStatusResponse {
+  // The record that the centre wants to see again next time.
+  int64 audit_seq = 1;
+}
+
+// The newest states of alerts on plates that the centre looks for. The site sends a state until it is confirmed.
+message ReportAlertsRequest {
+  repeated SiteAlert alerts = 1;
+  // The one that the centre confirmed last. Absent before the first.
+  AlertVersion last_confirmed = 2;
+}
+
+message AlertVersion {
+  string alert_id = 1;
+  int32 version = 2;
+}
+
+message ReportAlertsResponse {
+  // Those that the centre will never take. The others are stored.
+  repeated RefusedAlert refused = 1;
+  // The centre does not know last_confirmed: it was restored from a backup and has lost what came later. It stored
+  // nothing of this request, and the site sends all of its alerts again.
+  bool start_over = 2;
+}
+
+message RefusedAlert {
+  string alert_id = 1;
+  string problem = 2;
+}
+
+message SiteAlert {
+  string alert_id = 1;
+  // Grows with every change. The centre keeps the highest.
+  int32 version = 2;
+  // The entry of the centre's watchlist.
+  string watch_entry_id = 3;
+  string camera_id = 4;
+  string camera_name = 5;
+  string plate_read = 6;
+  cctv.events.v1.PlateMatch match = 7;
+  cctv.events.v1.AlertStatus status = 8;
+  int32 sightings = 9;
+  google.protobuf.Timestamp first_seen_at = 10;
+  google.protobuf.Timestamp last_seen_at = 11;
+  // Who at the site took it or closed it last. Empty while nobody has.
+  string handled_by = 12;
+  google.protobuf.Timestamp handled_at = 13;
+  // confirmed, false_match or no_action, once it is closed.
+  string outcome = 14;
+  string note = 15;
+}
+
+message GetWatchlistRequest {
+  // up_to of the last answer. Absent for the whole list.
+  AuditRecord after = 1;
+}
+
+message GetWatchlistResponse {
+  // In the order in which they changed, at most a few hundred.
+  repeated SharedEntry entries = 1;
+  // The record of the centre's audit log for the last of these changes. Absent when there are none.
+  AuditRecord up_to = 2;
+  // There are more changes after it.
+  bool more = 3;
+  // The centre's log does not have the record that the site asked from, see ReportAlertsResponse. The site asks for the
+  // whole list and puts it in place of its own.
+  bool start_over = 4;
+}
+
+message SharedEntry {
+  string id = 1;
+  // Absent when the centre no longer looks for it.
+  WatchedPlate watched = 2;
+}
+
+message WatchedPlate {
+  string plate = 1;
+  string reason = 2;
+  cctv.events.v1.Priority priority = 3;
+  string added_by = 4;
+  google.protobuf.Timestamp added_at = 5;
+  // Absent for no end.
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+// A site asks for its next certificate while the present one is still good.
+message RenewCertificateRequest {
+  // PKCS #10 in DER, for the same key.
+  bytes certificate_request = 1;
+}
+
+message RenewCertificateResponse {
+  // DER.
+  bytes certificate = 1;
+}
+
+// Somebody at the centre searches a site. The site writes this into its own audit log before it looks.
+message SearchRequest {
+  string asked_by = 1;
+  string reason = 2;
+  google.protobuf.Timestamp from = 3;
+  google.protobuf.Timestamp to = 4;
+  // Absent for any plate.
+  PlateQuery plate = 5;
+  // Empty for any.
+  repeated string vehicle_classes = 6;
+  repeated string colours = 7;
+  int32 limit = 8;
+}
+
+message PlateQuery {
+  // As the operator typed it.
+  string text = 1;
+  // exact, pattern or similar.
+  string match = 2;
+  int32 max_distance = 3;
+}
+
+message SearchResponse {
+  // Newest first.
+  repeated SiteDetection detections = 1;
+}
+
+message SiteDetection {
+  string id = 1;
+  string camera_id = 2;
+  string camera_name = 3;
+  google.protobuf.Timestamp seen_at = 4;
+  // Absent when no plate was read.
+  cctv.events.v1.PlateRead plate = 5;
+  // Characters that differ from the plate searched for. Absent when the search had no plate.
+  optional int32 plate_distance = 6;
+  string vehicle_class = 7;
+  string colour = 8;
+}

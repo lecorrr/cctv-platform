@@ -2,6 +2,7 @@
 package alert
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -87,34 +88,54 @@ func (a Alert) Subject() string { return "alerts.v1." + a.CameraID.String() }
 func (a Alert) MessageID() string { return a.ID.String() + ":" + strconv.Itoa(a.Version) }
 
 func (a Alert) ToProto() *eventsv1.AlertChanged {
-	msg := &eventsv1.AlertChanged{
+	return &eventsv1.AlertChanged{
 		AlertId:      a.ID.String(),
 		Version:      int32(a.Version),
 		WatchEntryId: a.WatchEntryID.String(),
 		CameraId:     a.CameraID.String(),
 		PlateWatched: a.PlateWatched,
 		PlateRead:    a.PlateRead,
-		Match:        eventsv1.PlateMatch_PLATE_MATCH_EXACT,
+		Match:        MatchToProto(a.Lookalike),
+		Priority:     a.Priority.ToProto(),
+		Status:       a.Status.ToProto(),
 		Sightings:    int32(a.Sightings),
 		FirstSeenAt:  timestamppb.New(a.FirstSeenAt),
 		LastSeenAt:   timestamppb.New(a.LastSeenAt),
 	}
-	if a.Lookalike {
-		msg.Match = eventsv1.PlateMatch_PLATE_MATCH_LOOKALIKE
+}
+
+var (
+	statuses = map[Status]eventsv1.AlertStatus{
+		New: eventsv1.AlertStatus_ALERT_STATUS_NEW, Acknowledged: eventsv1.AlertStatus_ALERT_STATUS_ACKNOWLEDGED,
+		Closed: eventsv1.AlertStatus_ALERT_STATUS_CLOSED,
 	}
-	switch a.Priority {
-	case Normal:
-		msg.Priority = eventsv1.Priority_PRIORITY_NORMAL
-	case High:
-		msg.Priority = eventsv1.Priority_PRIORITY_HIGH
+	priorities = map[Priority]eventsv1.Priority{Normal: eventsv1.Priority_PRIORITY_NORMAL, High: eventsv1.Priority_PRIORITY_HIGH}
+	// By whether the plate only looks alike.
+	matches = map[bool]eventsv1.PlateMatch{false: eventsv1.PlateMatch_PLATE_MATCH_EXACT, true: eventsv1.PlateMatch_PLATE_MATCH_LOOKALIKE}
+)
+
+func (s Status) ToProto() eventsv1.AlertStatus { return statuses[s] }
+
+func (p Priority) ToProto() eventsv1.Priority { return priorities[p] }
+
+func MatchToProto(lookalike bool) eventsv1.PlateMatch { return matches[lookalike] }
+
+func StatusFromProto(sent eventsv1.AlertStatus) (Status, error) { return fromProto(statuses, sent) }
+
+func PriorityFromProto(sent eventsv1.Priority) (Priority, error) { return fromProto(priorities, sent) }
+
+func LookalikeFromProto(sent eventsv1.PlateMatch) (bool, error) { return fromProto(matches, sent) }
+
+// fromProto refuses a value that is missing, or that only a newer version knows.
+func fromProto[K comparable, V interface {
+	comparable
+	fmt.Stringer
+}](known map[K]V, sent V) (K, error) {
+	for value, wire := range known {
+		if wire == sent {
+			return value, nil
+		}
 	}
-	switch a.Status {
-	case New:
-		msg.Status = eventsv1.AlertStatus_ALERT_STATUS_NEW
-	case Acknowledged:
-		msg.Status = eventsv1.AlertStatus_ALERT_STATUS_ACKNOWLEDGED
-	case Closed:
-		msg.Status = eventsv1.AlertStatus_ALERT_STATUS_CLOSED
-	}
-	return msg
+	var none K
+	return none, fmt.Errorf("unexpected value %s", sent)
 }

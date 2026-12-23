@@ -12,10 +12,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lecorrr/cctv-platform/internal/detection"
+	"github.com/lecorrr/cctv-platform/internal/plate"
 )
 
-// MaxRange is how long detections are kept.
-const MaxRange = 92 * 24 * time.Hour
+const (
+	// MaxRange is how long detections are kept.
+	MaxRange = 92 * 24 * time.Hour
+	// MaxDistance is how many wrong characters still make a plate a similar one.
+	MaxDistance = 2
+)
 
 var ErrInvalid = errors.New("invalid search")
 
@@ -32,6 +37,27 @@ type PlateQuery struct {
 	Match PlateMatch
 	// For Similar: how many characters may differ.
 	MaxDistance int
+}
+
+// NewPlateQuery takes a plate as somebody typed it. The distance is for Similar and may be 0 for the usual one.
+func NewPlateQuery(text string, match PlateMatch, maxDistance int) (*PlateQuery, error) {
+	if maxDistance == 0 {
+		maxDistance = 1
+	}
+	q := &PlateQuery{Match: match, MaxDistance: maxDistance}
+	var err error
+	switch match {
+	case Pattern:
+		q.Text, err = plate.LikePattern(text)
+	case Exact, Similar:
+		q.Text, err = plate.Normalise(text)
+	default:
+		err = fmt.Errorf("%w: a plate cannot be matched as %q", ErrInvalid, match)
+	}
+	if err == nil && (maxDistance < 1 || maxDistance > MaxDistance) {
+		err = fmt.Errorf("%w: up to %d characters may differ, not %d", ErrInvalid, MaxDistance, maxDistance)
+	}
+	return q, err
 }
 
 type Query struct {

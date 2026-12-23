@@ -9,7 +9,6 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/audit"
 	"github.com/lecorrr/cctv-platform/internal/clickhouse"
 	"github.com/lecorrr/cctv-platform/internal/gen/operatorapi"
-	"github.com/lecorrr/cctv-platform/internal/plate"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/qdrant"
 	"github.com/lecorrr/cctv-platform/internal/search"
@@ -77,7 +76,7 @@ func (s *server) SearchDetections(ctx context.Context, req operatorapi.SearchDet
 	}
 	answer := operatorapi.SearchDetections200JSONResponse{Items: make([]operatorapi.Detection, len(found))}
 	for i, r := range found {
-		answer.Items[i] = describeDetection(r, cameras)
+		answer.Items[i] = describeDetection(r, cameras.names[r.CameraID])
 	}
 	if len(found) == q.Limit {
 		answer.NextCursor = new(found[len(found)-1].Position().Cursor())
@@ -89,17 +88,11 @@ func plateQuery(p *operatorapi.PlateQuery) (*search.PlateQuery, error) {
 	if p == nil {
 		return nil, nil
 	}
-	q := &search.PlateQuery{Match: search.PlateMatch(p.Match), MaxDistance: 1}
+	distance := 0
 	if p.MaxDistance != nil {
-		q.MaxDistance = *p.MaxDistance
+		distance = *p.MaxDistance
 	}
-	var err error
-	if q.Match == search.Pattern {
-		q.Text, err = plate.LikePattern(p.Text)
-	} else {
-		q.Text, err = plate.Normalise(p.Text)
-	}
-	return q, err
+	return search.NewPlateQuery(p.Text, search.PlateMatch(p.Match), distance)
 }
 
 func (s *server) SearchSimilarVehicles(ctx context.Context, req operatorapi.SearchSimilarVehiclesRequestObject) (operatorapi.SearchSimilarVehiclesResponseObject, error) {
@@ -147,7 +140,7 @@ func (s *server) SearchSimilarVehicles(ctx context.Context, req operatorapi.Sear
 	for _, m := range matches {
 		// The two indexes are a second apart at most, so a very fresh match can miss its row.
 		if r, ok := byID[m.ID]; ok {
-			answer.Items = append(answer.Items, operatorapi.SimilarVehicle{Detection: describeDetection(r, cameras), Score: m.Score})
+			answer.Items = append(answer.Items, operatorapi.SimilarVehicle{Detection: describeDetection(r, cameras.names[r.CameraID]), Score: m.Score})
 		}
 	}
 	return answer, nil
@@ -161,10 +154,8 @@ func (s *server) auditSearch(ctx context.Context, action audit.Action, object, r
 	})
 }
 
-func describeDetection(r search.Result, cameras scope) operatorapi.Detection {
-	out := operatorapi.Detection{
-		Id: r.ID, Camera: operatorapi.CameraRef{Id: r.CameraID, Name: cameras.names[r.CameraID]}, SeenAt: r.SeenAt.UTC(),
-	}
+func describeDetection(r search.Result, camera string) operatorapi.Detection {
+	out := operatorapi.Detection{Id: r.ID, Camera: operatorapi.CameraRef{Id: r.CameraID, Name: camera}, SeenAt: r.SeenAt.UTC()}
 	if r.Plate != nil {
 		out.Plate = &operatorapi.FoundPlate{Text: r.Plate.Text, Confidence: r.Plate.Confidence, Distance: r.PlateDistance}
 	}

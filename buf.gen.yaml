@@ -1,7 +1,7 @@
 version: v2
-clean: true
+# "make generate" removes the old files itself: the code for the HTTP APIs is in the same folder.
 plugins:
   - local: ["go", "tool", "protoc-gen-go"]
-    out: internal/gen/eventsv1
+    out: internal/gen
     opt:
-      - module=github.com/lecorrr/cctv-platform/internal/gen/eventsv1
+      - module=github.com/lecorrr/cctv-platform/internal/gen

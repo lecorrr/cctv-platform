@@ -812,6 +812,68 @@ func (x *AlertVideo) GetSha256() []byte {
 	return nil
 }
 
+// At a centre: an alert at one of its sites came or changed.
+// Subject: alerts.v1.<site_id>.site. Nats-Msg-Id: <site_id>:<alert_id>:<version>.
+type SiteAlertChanged struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SiteId        string                 `protobuf:"bytes,1,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
+	AlertId       string                 `protobuf:"bytes,2,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	Version       int32                  `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SiteAlertChanged) Reset() {
+	*x = SiteAlertChanged{}
+	mi := &file_cctv_events_v1_events_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SiteAlertChanged) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SiteAlertChanged) ProtoMessage() {}
+
+func (x *SiteAlertChanged) ProtoReflect() protoreflect.Message {
+	mi := &file_cctv_events_v1_events_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SiteAlertChanged.ProtoReflect.Descriptor instead.
+func (*SiteAlertChanged) Descriptor() ([]byte, []int) {
+	return file_cctv_events_v1_events_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *SiteAlertChanged) GetSiteId() string {
+	if x != nil {
+		return x.SiteId
+	}
+	return ""
+}
+
+func (x *SiteAlertChanged) GetAlertId() string {
+	if x != nil {
+		return x.AlertId
+	}
+	return ""
+}
+
+func (x *SiteAlertChanged) GetVersion() int32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
 var File_cctv_events_v1_events_proto protoreflect.FileDescriptor
 
 const file_cctv_events_v1_events_proto_rawDesc = "" +
@@ -866,7 +928,11 @@ const file_cctv_events_v1_events_proto_rawDesc = "" +
 	"\aends_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x06endsAt\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x06 \x01(\x03R\tsizeBytes\x12\x16\n" +
-	"\x06sha256\x18\a \x01(\fR\x06sha256*\xc0\x01\n" +
+	"\x06sha256\x18\a \x01(\fR\x06sha256\"`\n" +
+	"\x10SiteAlertChanged\x12\x17\n" +
+	"\asite_id\x18\x01 \x01(\tR\x06siteId\x12\x19\n" +
+	"\balert_id\x18\x02 \x01(\tR\aalertId\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\x05R\aversion*\xc0\x01\n" +
 	"\fVehicleClass\x12\x1d\n" +
 	"\x19VEHICLE_CLASS_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11VEHICLE_CLASS_CAR\x10\x01\x12\x15\n" +
@@ -920,7 +986,7 @@ func file_cctv_events_v1_events_proto_rawDescGZIP() []byte {
 }
 
 var file_cctv_events_v1_events_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_cctv_events_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_cctv_events_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_cctv_events_v1_events_proto_goTypes = []any{
 	(VehicleClass)(0),             // 0: cctv.events.v1.VehicleClass
 	(Colour)(0),                   // 1: cctv.events.v1.Colour
@@ -933,11 +999,12 @@ var file_cctv_events_v1_events_proto_goTypes = []any{
 	(*Appearance)(nil),            // 8: cctv.events.v1.Appearance
 	(*AlertChanged)(nil),          // 9: cctv.events.v1.AlertChanged
 	(*AlertVideo)(nil),            // 10: cctv.events.v1.AlertVideo
-	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
+	(*SiteAlertChanged)(nil),      // 11: cctv.events.v1.SiteAlertChanged
+	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
 }
 var file_cctv_events_v1_events_proto_depIdxs = []int32{
-	11, // 0: cctv.events.v1.VehicleDetection.seen_at:type_name -> google.protobuf.Timestamp
-	11, // 1: cctv.events.v1.VehicleDetection.received_at:type_name -> google.protobuf.Timestamp
+	12, // 0: cctv.events.v1.VehicleDetection.seen_at:type_name -> google.protobuf.Timestamp
+	12, // 1: cctv.events.v1.VehicleDetection.received_at:type_name -> google.protobuf.Timestamp
 	7,  // 2: cctv.events.v1.VehicleDetection.plate:type_name -> cctv.events.v1.PlateRead
 	0,  // 3: cctv.events.v1.VehicleDetection.vehicle_class:type_name -> cctv.events.v1.VehicleClass
 	1,  // 4: cctv.events.v1.VehicleDetection.colour:type_name -> cctv.events.v1.Colour
@@ -945,11 +1012,11 @@ var file_cctv_events_v1_events_proto_depIdxs = []int32{
 	3,  // 6: cctv.events.v1.AlertChanged.match:type_name -> cctv.events.v1.PlateMatch
 	4,  // 7: cctv.events.v1.AlertChanged.priority:type_name -> cctv.events.v1.Priority
 	5,  // 8: cctv.events.v1.AlertChanged.status:type_name -> cctv.events.v1.AlertStatus
-	11, // 9: cctv.events.v1.AlertChanged.first_seen_at:type_name -> google.protobuf.Timestamp
-	11, // 10: cctv.events.v1.AlertChanged.last_seen_at:type_name -> google.protobuf.Timestamp
+	12, // 9: cctv.events.v1.AlertChanged.first_seen_at:type_name -> google.protobuf.Timestamp
+	12, // 10: cctv.events.v1.AlertChanged.last_seen_at:type_name -> google.protobuf.Timestamp
 	2,  // 11: cctv.events.v1.AlertVideo.state:type_name -> cctv.events.v1.VideoState
-	11, // 12: cctv.events.v1.AlertVideo.starts_at:type_name -> google.protobuf.Timestamp
-	11, // 13: cctv.events.v1.AlertVideo.ends_at:type_name -> google.protobuf.Timestamp
+	12, // 12: cctv.events.v1.AlertVideo.starts_at:type_name -> google.protobuf.Timestamp
+	12, // 13: cctv.events.v1.AlertVideo.ends_at:type_name -> google.protobuf.Timestamp
 	14, // [14:14] is the sub-list for method output_type
 	14, // [14:14] is the sub-list for method input_type
 	14, // [14:14] is the sub-list for extension type_name
@@ -968,7 +1035,7 @@ func file_cctv_events_v1_events_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cctv_events_v1_events_proto_rawDesc), len(file_cctv_events_v1_events_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

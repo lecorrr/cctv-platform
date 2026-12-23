@@ -40,6 +40,19 @@ const (
 	// InstallationMade is written once, when the platform is set up. The trial counts from it.
 	InstallationMade Action = "installation.create"
 	LicenceInstalled Action = "licence.install"
+
+	// At a centre.
+	CentreMade      Action = "centre.create"
+	SiteAdded       Action = "site.add"
+	SiteRemoved     Action = "site.remove"
+	SiteLogAccepted Action = "site.accept_log"
+	SiteLogBroken   Action = "site.log_broken"
+	SitesSearch     Action = "search.sites"
+	// At a site.
+	CentreJoined      Action = "uplink.join"
+	CentreLeft        Action = "uplink.leave"
+	CentreSearches    Action = "uplink.searches"
+	WatchlistReceived Action = "watchlist.receive"
 )
 
 type Entry struct {
@@ -146,6 +159,30 @@ func Verify(each func(check func(Record) error) error, seen Head) (int64, error)
 		err = &BrokenError{Seq: v.seq + 1, Problem: fmt.Sprintf("records up to %d were cut off the end", seen.Seq)}
 	}
 	return v.seq, err
+}
+
+// Witness is somebody outside who remembers one record of a log and asks to see it again. Whoever rewrites the log
+// cannot rewrite that memory.
+type Witness struct {
+	// The record that it remembers. Zero before the first.
+	Seen Head
+}
+
+// Look takes the newest record of the log, and the one that the witness remembers as the log shows it now. It returns
+// whether the log still has that one, and remembers the newest from then on. It returns a problem when the log is
+// another one than before, and keeps its memory. Without the shown record there is no judgement yet.
+func (w *Witness) Look(newest, shown Head) (confirmed bool, problem string) {
+	switch {
+	case newest.Seq < w.Seen.Seq:
+		return false, fmt.Sprintf("the audit log ends with record %d, and it had %d", newest.Seq, w.Seen.Seq)
+	case w.Seen.Seq == 0:
+	case shown.Seq != w.Seen.Seq:
+		return false, ""
+	case !bytes.Equal(shown.Hash, w.Seen.Hash):
+		return false, fmt.Sprintf("record %d of the audit log is another one than before", w.Seen.Seq)
+	}
+	w.Seen = newest
+	return true, ""
 }
 
 // Details builds the JSON of an entry from names and values in turn.

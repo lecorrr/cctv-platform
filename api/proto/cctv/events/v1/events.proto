@@ -91,6 +91,14 @@ message AlertVideo {
   bytes sha256 = 7;
 }
 
+// At a centre: an alert at one of its sites came or changed.
+// Subject: alerts.v1.<site_id>.site. Nats-Msg-Id: <site_id>:<alert_id>:<version>.
+message SiteAlertChanged {
+  string site_id = 1;
+  string alert_id = 2;
+  int32 version = 3;
+}
+
 enum VideoState {
   VIDEO_STATE_UNSPECIFIED = 0;
   VIDEO_STATE_STORED = 1;

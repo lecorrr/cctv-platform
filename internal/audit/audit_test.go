@@ -108,3 +108,34 @@ func TestVerifyComparesWithTheCopyOfTheHead(t *testing.T) {
 	require.ErrorAs(t, err, &broken)
 	assert.EqualValues(t, 8, broken.Seq, "the tail was written anew with valid hashes")
 }
+
+func TestAWitness(t *testing.T) {
+	head := func(seq int64, hash string) audit.Head { return audit.Head{Seq: seq, Hash: []byte(hash)} }
+	var w audit.Witness
+	confirmed, problem := w.Look(head(5, "five"), audit.Head{})
+	assert.True(t, confirmed, "the first look is taken as it is")
+	assert.Empty(t, problem)
+
+	confirmed, problem = w.Look(head(7, "seven"), audit.Head{})
+	assert.False(t, confirmed, "the site has not been asked yet, for example after a restart")
+	assert.Empty(t, problem)
+	assert.Equal(t, head(5, "five"), w.Seen, "so the memory stays")
+
+	confirmed, problem = w.Look(head(7, "seven"), head(5, "five"))
+	assert.True(t, confirmed)
+	assert.Empty(t, problem)
+	assert.Equal(t, head(7, "seven"), w.Seen)
+
+	for name, look := range map[string][2]audit.Head{
+		"another record 7": {head(9, "nine"), head(7, "changed")},
+		"a cut log":        {head(6, "six"), head(7, "")},
+		"an empty log":     {{}, {}},
+	} {
+		confirmed, problem = w.Look(look[0], look[1])
+		assert.False(t, confirmed, name)
+		assert.NotEmpty(t, problem, name)
+		assert.Equal(t, head(7, "seven"), w.Seen, "%s: a rewritten log does not become the known one", name)
+	}
+	confirmed, _ = w.Look(head(9, "nine"), head(7, "seven"))
+	assert.True(t, confirmed, "the right log is back")
+}
