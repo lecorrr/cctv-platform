@@ -14,8 +14,9 @@ batch, the event stream restarts, a camera drops out in the middle of an alert, 
 everything twice, the line between a site and its centre breaks, somebody edits the audit log or a
 video. The tests do all of that and then count.
 
-Version 0.4 has reports, alerts, search, video, access, audit, licensing and the exchange between
-sites. The offline installation is on the roadmap.
+Version 0.5 has the eight parts that were planned: reports, alerts, search, access and audit, video,
+licensing, the exchange between sites, and the installation on a server without internet, with
+monitoring, backups, and a file for the vendor when something is wrong.
 
 **All data here is made up.** A simulator invents the vehicles, the plates and the reader's
 mistakes, and draws the pictures of the cameras. The platform recognises vehicles and has no faces
@@ -54,17 +55,6 @@ seen and the twenty after it. The vehicle is in the middle of the picture at the
 alert names. Here it is AB2272AI, 0.04 seconds after its alert:
 
 ![Four lanes of made-up vehicles with their plates, the yellow one with the plate AB2272AI in the middle](docs/alert-video.png)
-
-```bash
-make search PLATE='*77*' MATCH=pattern
-```
-
-```bash
-LOGIN=iryna make audit
-```
-
-olena is a supervisor and may do everything but read the audit log. andrii is an operator who
-sees the Bridge cameras only, and may neither search nor play recordings. iryna is the auditor.
 
 ```bash
 make drill
@@ -110,7 +100,61 @@ KA0242TT is looked for, shared
   alerts arrive at the centre again ... ok
 ```
 
+More to try:
+
+| Command | What it shows |
+|---|---|
+| `make search PLATE='*77*' MATCH=pattern` | a search in the detections, with a reason that goes into the audit log |
+| `LOGIN=iryna make audit` | who searched for what, and whether the log is intact |
+| `LOGIN=andrii make alerts` | the same alerts for an operator who may see the cameras of one group only |
+| `make cameras`, `make discover` | since when the cameras are recorded, and which ones ONVIF finds |
+| `make licence` | a licence as a customer gets it: asked for, signed and installed |
+| `make status` | the stream compared with the search databases, and the alarms, each with its first step |
+| `make monitoring` | the dashboard, at http://127.0.0.1:8484 |
+| `make support` | the file for the vendor, and `make support-view FILE=...` what the vendor sees |
+| `make backup-drill` | the demo burns down, comes back from its backup, and has to be the same |
+| `make bundle` | the one file that installs all of it on a server without internet |
+
+olena is a supervisor and may do everything but read the audit log. andrii is an operator who
+sees the Bridge cameras only, and may neither search nor play recordings. iryna is the auditor.
+
 `make help` lists the rest, `make down` stops everything and `make destroy` also deletes the data.
+
+## On a server without internet
+
+`make bundle` needs the internet once. The result is a file in `dist/` with Kubernetes ([k3s](https://k3s.io)), every
+image, the Helm chart and the scripts, with a checksum of each and the signature of the vendor over them. It goes to the
+site on a memory stick:
+
+```bash
+sudo ./install.sh
+```
+
+```bash
+sudo cctv status
+```
+
+```
+45120 detections in the stream since 2026-12-20 04:11:50
+45120 in ClickHouse, 0 wait
+45120 vectors in Qdrant, 0 wait
+0 wait for the watchlist
+0 dead letters
+61 videos of alerts, 0 still to come, 0 without a recording
+licence: valid, 12 of 50 cameras, Bridge until 2027-12-31
+backup: the newest is from 2026-12-23 03:00:41
+no alarms
+```
+
+There is no remote access to such a site, so it has to explain itself. Every alarm names the first step for somebody
+who did not write the software, a backup is made every night and says when there is none, and `cctv support` packs
+metrics, logs and the state of the databases into one file for the vendor, without a plate or a password in it.
+
+CI plays all of this: it builds the file, installs it on a fresh machine, checks that nothing was fetched from the
+internet, takes the databases away one by one, makes a backup and puts it back, updates, and goes back.
+
+[docs/operating.md](docs/operating.md) is the manual for the administrator of a site: people, devices and cameras,
+backups, updates, licences, and a centre for several sites.
 
 ## What runs
 
@@ -128,7 +172,9 @@ KA0242TT is looked for, shared
 | ClickHouse | detections for 92 days |
 | Qdrant | what the vehicles looked like, as vectors |
 | MediaMTX | the video of the cameras, recorded for a day |
-| `cctvctl` | the administrator's command: setup, status, users, devices, cameras, the licence, the centre and its sites, checks of the audit log and the videos, dead letters |
+| Prometheus, Grafana | the metrics of 30 days, 19 alarms with their first steps, one dashboard |
+| restic | the encrypted backups |
+| `cctvctl` | the administrator's command: setup, status, users, devices, cameras, the licence, the centre and its sites, backups, the file for the vendor, checks of the audit log and the videos, dead letters |
 | `opcli`, `camsim` | a terminal client for operators, and the simulator of traffic and cameras |
 | `licensor` | the vendor's program, which signs licences and never goes to a site |
 
@@ -147,6 +193,9 @@ threat model. The decisions are written down one by one:
 10. [The video of an alert is evidence](docs/adr/0010-video-of-an-alert.md)
 11. [A licence is a signed file, and its end blinds nobody](docs/adr/0011-licences.md)
 12. [Sites call their centre, and every record has one owner](docs/adr/0012-exchange-between-sites.md)
+13. [What a site without internet tells, and to whom](docs/adr/0013-what-a-site-without-internet-tells.md)
+14. [A backup is what the platform cannot get back by itself](docs/adr/0014-backups.md)
+15. [Kubernetes on one server, installed from one file](docs/adr/0015-kubernetes-on-one-server.md)
 
 ## How well it finds things
 
@@ -162,135 +211,14 @@ character wrong in every thirteenth plate. 200 vehicles were searched by their t
 `make bench` repeats this on your machine and adds the response times. It takes some minutes and
 about 2 GB of disk space, and it uses databases of its own.
 
-## Operating it
-
-Administration happens on the server, with `docker compose run --rm ctl`:
-
-```bash
-docker compose run --rm ctl device add -name 'gate server' -camera 'Gate 1=North' -camera 'Gate 2=North'
-```
-
-It prints the key of the device and the ids of its cameras. The next one asks for a password:
-
-```bash
-docker compose run --rm ctl user add -login petro -role analyst -groups North
-```
-
-- **Passwords** are in `.env`, made by the first `make`. The databases accept no others, and neither the
-  addresses of the cameras nor the keys between a site and its centre can be read without the secrets in
-  it, so the file belongs to every backup and moves along to a new folder.
-- **Update:** pull the new version, then `make up`. It builds the image, adds what is new to `.env`,
-  runs the migrations and waits until every service is ready. The installed version is `VERSION`
-  in `.env`.
-- **Roll back:** check out the previous version, `git checkout v0.1.2`, then `make up`. The previous
-  version works with the newer tables. After going back to 0.1, its containers know nothing of the
-  video, and `docker compose up --detach --remove-orphans` stops what is left of it.
-- **Metrics** for Prometheus are on port 9090 of every service, inside the Compose network. Worth
-  an alarm: `consumer_lost_messages_total`, `consumer_messages_total{result="dead_letter"}`,
-  a growing `consumer_pending_messages`, `alert_delay_seconds`, `cameras_recorded` below
-  `cameras_with_video`, `alert_videos_total{state="missing"}`, `video_folder_free_bytes`,
-  `licence_days_left`, `uplink_connected` below `uplink_joined`, `centre_site_online` and
-  `centre_site_log_broken`.
-- **State:** `make status` compares the stream with the two search databases and shows what waits.
-- **Dead letters** are messages that cannot be processed. `ctl dead-letters list` shows them with
-  the reason, `ctl dead-letters replay` sends them through again after the fix.
-- **A lost search database** is filled again from the stream: `ctl setup`, then
-  `ctl reindex events` for ClickHouse or `ctl reindex vectors` for Qdrant. That covers the last 72
-  hours; older data needs a backup.
-- **Videos:** `ctl videos verify` compares every video of an alert with its hash in the audit log.
-
-### Connecting a camera
-
-A camera is registered once with the device that reports its detections, as `Gate 1` above. This
-finds the cameras in the networks of the machine:
-
-```bash
-make discover
-```
-
-```
-http://192.0.2.10/onvif/device_service                       Gate (H1)
-1 cameras answered
-```
-
-The next one asks for the camera's password and connects the stream with the largest picture;
-`-profile` chooses another. A camera without ONVIF is given with `-rtsp rtsp://192.0.2.10:554/stream`
-in place of `-onvif`.
-
-```bash
-docker compose run --rm ctl camera connect -camera 'Gate 1' -onvif 192.0.2.10 -user viewer
-```
-
-```bash
-docker compose run --rm ctl camera list
-```
-
-The list says since when a camera is recorded, or why it is not. `RECORDINGS_MAX_AGE` in `.env` is
-how long recordings are kept. A camera with 4 Mbit/s fills 43 GB a day, one of the demo's 0.9 GB.
-
-### Licences
-
-A new installation has a trial of 30 days with up to 16 cameras. After that it needs a licence, which is
-a signed file: the site asks, the vendor signs, the site installs, and none of it needs a network.
-`make licence` plays both sides on one machine. At a customer's it is three steps on two machines:
-
-```bash
-docker compose run --rm -T ctl licence request > request.json
-```
-
-```bash
-licensor issue -customer 'Bridge' -cameras 50 -until 2027-12-31 -features video < request.json > licence.txt
-```
-
-```bash
-docker compose run --rm -T ctl licence install < licence.txt
-```
-
-`ctl licence show` and `make status` say how it stands. When a licence ends, there are 30 days of
-grace, and then the searches stop. Alerts, their videos, recording and the audit log go on.
-
-### Several sites
-
-One installation becomes the centre. The address is the one under which the sites reach it, better a name than a
-number; `CENTRE_BIND` in `.env` opens the port 8483 to them, and the firewall should let in the sites alone.
-
-```bash
-docker compose run --rm ctl centre make -address centre.example:8483
-```
-
-A site joins with two files, which hold nothing secret. At the site:
-
-```bash
-docker compose run --rm -T ctl uplink request > request.pem
-```
-
-At the centre:
-
-```bash
-docker compose run --rm -T ctl site add -name Kyiv < request.pem > answer.json
-```
-
-At the site again:
-
-```bash
-docker compose run --rm -T ctl uplink join < answer.json
-```
-
-It prints the fingerprint of the centre, which has to be the one that `ctl centre show` prints there. From then
-on a watch entry with the scope `shared` is looked for at every site, and its alerts come to `GET /v1/site-alerts`
-and the live stream of the centre. Users of the centre see a site when they are in the camera group with its name.
-`POST /v1/searches/sites` searches them, unless the site has said `ctl uplink searches off`.
-
-`ctl uplink show` at the site and `ctl site list` at the centre say how the two are doing. The licences of both
-need the feature `exchange`.
-
 ## Checks
 
-`make check` runs what needs no database: golangci-lint, the contract linters and the unit tests
-with the race detector. `make test-integration` starts PostgreSQL, ClickHouse, Qdrant and MediaMTX
-in containers and runs everything. `make smoke` and `make drill` check a running demo from the
-outside. CI runs all of them, compares the generated code with the contracts and looks for known
-vulnerabilities.
+`make check` runs what needs no database: golangci-lint, the contract linters, the unit tests with the
+race detector, the tests of the alarms, and the comparison of the Helm chart with `compose.yaml`.
+`make test-integration` starts PostgreSQL, ClickHouse, Qdrant and MediaMTX in containers and runs
+everything. `make smoke`, `make drill`, `make centre-drill` and `make backup-drill` check a running
+demo from the outside. CI runs all of them, compares the generated code with the contracts and looks
+for known vulnerabilities.
 
 The end-to-end tests run the built programs:
 
@@ -313,25 +241,29 @@ Working on the code needs Go 1.27 and Node.js, which runs the contract tools.
 ```
 api/              the contracts: OpenAPI for the two HTTP APIs, protobuf for the events and between the sites
 cmd/              one folder per program
-deploy/           configuration of NATS, MediaMTX and the databases; the scripts for secrets, demo, smoke test and drills
-docs/adr/         the decisions
+deploy/           configuration of NATS, MediaMTX and the databases; the scripts for the demo, backups, support and drills
+                  chart: the Helm chart, bundle: the file for a server without internet, monitoring: alarms and dashboard
+docs/             the manual for the administrator, and in adr/ the decisions
 internal/         access, alert, audit, detection, exchange, licence, pki, plate, sealed, search, video, watchlist:
                   the rules, no I/O
                   bus, link, clickhouse, mediamtx, onvif, postgres, qdrant, videofiles: one adapter per system
                   ingest, alerter, recorder, relay, centre, uplink, operator, licensing, service: the services
+                  backup, support: copies of the detections, and the file for the vendor
                   sim: the made-up traffic and cameras
 test/             end-to-end tests, benchmark, databases and a recording server for the tests
 ```
 
 ## Known limits
 
-- No TLS between the services of one installation and none on the two APIs. The APIs listen on loopback, and
-  a reverse proxy has to add TLS and limit sign-in attempts. Between a site and its centre there is mutual
-  TLS.
+- It has not run at a real site. The cameras, the traffic and the reader's mistakes are simulated.
+- No TLS between the services of one installation. In Kubernetes the ingress controller adds it for operators
+  and devices; with Docker Compose the two APIs listen on loopback and a reverse proxy has to. Limiting
+  sign-in attempts per address is the proxy's job too. Between a site and its centre there is mutual TLS.
 - A centre shows the alerts of its sites and can search there. It has no videos and no pictures of them, and
   the alerts are handled at the site.
-- One server, one instance of every database. Losing the disk means restoring a backup, and the
-  backup is not automated yet.
+- One server, one instance of every database. Losing the server means restoring last night's backup on
+  another one, with the alerts and detections since then gone.
+- An alarm is shown, and sent nowhere. The image of a site is for x86_64 only.
 - Users and devices are managed on the command line only. No second factor, no directory.
 - Alerts, their videos and the audit records are kept for good. How long they may be kept is for the
   site's rules, and nothing deletes them yet.
@@ -340,8 +272,3 @@ test/             end-to-end tests, benchmark, databases and a recording server 
   and a password; a camera that insists on HTTP digest is connected by its RTSP address.
 - The video of an alert shows the first sighting. Later ones are in the recording.
 - The appearance vectors are simulated. A real recognition model plugs in at the device API.
-
-## Roadmap
-
-- 0.5: installation without internet: Kubernetes on one server (k3s), a Helm chart, one bundle with every
-  image, monitoring, backups

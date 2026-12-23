@@ -82,6 +82,40 @@ flowchart LR
 
 Why nothing gets lost or merged is in [ADR 12](docs/adr/0012-exchange-between-sites.md).
 
+What keeps a site going that nobody can log in to:
+
+```mermaid
+flowchart LR
+    every["Every service"] -->|metrics| prometheus["Prometheus: 30 days, alarms"]
+    prometheus --> grafana["Grafana"]
+    prometheus --> status["cctvctl status"]
+    prometheus --> support
+    dbs[("PostgreSQL, NATS, ClickHouse, Qdrant")] -->|"state, no content"| support["The file for the vendor"]
+    logs["Logs"] --> support
+    dbs -->|"what cannot be made again"| restic["restic, encrypted"]
+    videos[("Videos of alerts")] --> restic
+    restic --> elsewhere[("Another disk")]
+```
+
+## On a server
+
+Docker Compose runs it for development and the demo, and a server gets Kubernetes: k3s, and one Helm chart. Both use the
+same images, the same configuration files (`deploy/chart/files` are links to them) and the same scripts, which reach the
+platform through the functions in `deploy/platform`. `make test-chart` renders the chart and compares every container
+with its counterpart in `compose.yaml`.
+
+| Kind | What |
+|---|---|
+| StatefulSet, one replica | `postgres`, `nats`, `clickhouse`, `qdrant`, `prometheus` |
+| Deployment, one replica | the seven services, `mediamtx`, `grafana`, and `toolbox` for the administrator's programs |
+| Job | `setup`, one for each revision: roles, tables, streams, the vector collection |
+| NetworkPolicy | one for each program, all made from the table in `templates/network.yaml` |
+| Secret | `cctv-secrets`, made by the installer and not by the chart, so that `helm get` shows no password |
+
+Nothing depends on the order of the start. A service is ready when what it needs answers and the database has the tables
+of its version, `helm upgrade --wait` waits for that, and `helm rollback` takes an update back, because the previous
+version works with the newer tables. The reasons are in [ADR 15](docs/adr/0015-kubernetes-on-one-server.md).
+
 ## Packages
 
 | Package | Owns | May import |
@@ -104,6 +138,8 @@ Why nothing gets lost or merged is in [ADR 12](docs/adr/0012-exchange-between-si
 | `link` | questions and answers over the connection of a site | |
 | `ingest`, `alerter`, `recorder`, `relay`, `centre`, `uplink`, `operator` | the work of the services | rules, `bus`, `link`, adapters, `service` |
 | `licensing` | how this installation stands, read once a minute | `licence`, `postgres` |
+| `backup` | the detections as files, one for each day, and back again | `detection`, `search` |
+| `support` | the file for the vendor, and metrics as text that Prometheus reads again | |
 | `service` | configuration, logs, metrics, health, a clean stop | |
 | `sim` | made-up traffic and cameras for the demo and the tests | rules above |
 | `cmd/*` | wiring | everything |
@@ -129,10 +165,13 @@ this table.
 | a site, seen from the centre | it shows as offline after 90 seconds, and a search names it as silent | the other sites |
 | `uplink` or `centre` | the same as without the line | everything else on both sides |
 | the disk for videos | `recorder` tries again, `video_folder_free_bytes` shows it before | everything else |
-| the whole server | after the start every service waits for what it needs and continues where it stopped | |
+| Prometheus | there are no alarms, and `cctvctl status` ends with that error in place of "no alarms" | everything else |
+| the folder for the backups | the backup fails, and after 30 hours there is an alarm | everything else |
+| the power | after the start every service waits for what it needs and continues where it stopped | |
+| the whole server | another one gets last night's backup; what came since is gone, unless the centre has the alerts | the other sites |
 
-`make drill` goes through the databases, NATS, MediaMTX, the cameras and the whole server on a
-running stack, and `make centre-drill` through the line, the centre and the site.
+`make drill` goes through the databases, NATS, MediaMTX, the cameras and the power on a running stack,
+`make centre-drill` through the line, the centre and the site, and `make backup-drill` loses the server.
 
 Every service reports `/readyz` with the reason when something that it cannot do without is
 missing, and `/livez` as long as it runs. The API does not count the search databases among those,
@@ -166,7 +205,12 @@ Who is expected to try something, what for, and what stands in the way.
 | The centre is taken over | It cannot reach into a site: no port is open there. It can add plates and search, both is in the log of each site, and a site can switch searches off. |
 | Somebody exchanges the files with which a site joins | Both programs print a fingerprint of the centre's authority, for the two administrators to compare. The files themselves hold nothing secret. |
 | The administrator of a site rewrites its audit log | The centre remembers the newest record and asks to see it again. |
-| A stranger on the network | Databases and NATS are reachable only inside the Compose network, which has no way out. MediaMTX is also in a second network, from which it reaches the cameras; it publishes no port and asks every caller but Prometheus for a password. |
+| A stranger on the network | Databases and NATS are reachable only inside the Compose network, which has no way out. MediaMTX is also in a second network, from which it reaches the cameras; it publishes no port and asks every caller but Prometheus for a password. In Kubernetes a table says which program may connect to which, and nothing else gets through. |
+| Somebody breaks into a container | It does not run as root, cannot write to its own disk, has no way to Kubernetes, and reaches only the databases that its program needs. |
+| Somebody exchanges the installation file on its way | It is signed. The installed version checks an update with the key that it knows, before anything in the update runs. The first time a person compares the key with the contract. |
+| The vendor learns what a site is looking for | The file for the vendor has numbers, ids and logs, and no plate, login or password. A test searches it for plates ([ADR 13](docs/adr/0013-what-a-site-without-internet-tells.md)). |
+| Somebody finds a disk with backups | They are encrypted, and the password is not on it ([ADR 14](docs/adr/0014-backups.md)). |
+| Somebody puts an old backup back to hide what they did | The restore is a record in the audit log, with the snapshot it came from. Done by hand, past the program, it looks like what it is: a log that was cut. |
 | Reports or requests made to overload the platform | Limits on body size, detections per report, time range, plates per pattern and memory per container. |
 | Prepared input | Queries use bound parameters. The contract is checked before the code runs. A device chooses its snapshot keys, so whoever opens such a key must treat it as untrusted. |
 
@@ -196,3 +240,10 @@ network of their own. Whoever controls the server controls the platform.
   something is in the wrong place.
 - **A change to the PostgreSQL or ClickHouse schema:** a new file in `migrations`. The previous
   version of the services has to work with it, or a roll back is not possible.
+- **A new service:** in `compose.yaml` and in `templates/services.yaml`, its connections in the table of
+  `templates/network.yaml`, its name in `prometheus.yml` and in `$services` of `deploy/platform.sh`. `make test-chart`
+  says what was forgotten in the chart.
+- **A new alarm:** a rule with a `summary` and a `first_step` in `rules.yml`, and a test in which it goes off. If nobody
+  can say what the first step is, it is a graph and not an alarm.
+- **Something that a backup has to know:** a table comes along by itself. Anything outside of PostgreSQL needs a place in
+  `backup collect` and in `restore`, and a line in `inventory.sh`, which is what `make backup-drill` compares.

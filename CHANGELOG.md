@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0, 2026-12-23
+
+Installation on a server without internet, and what keeps it going there.
+
+- `make bundle` builds one signed file with Kubernetes (k3s), every image, a Helm chart and the scripts. `install.sh`
+  in it installs the platform, also in the place of a server that was lost, and the command `cctv` is there for the
+  administrator. `cctv update` trusts only the vendor of the installed version, and `cctv rollback` goes back.
+- Prometheus is part of every installation, with 19 alarms that say what to do first. `make status` shows them, and
+  `make monitoring` starts a dashboard.
+- `make support` packs metrics, logs and the state of the databases into one file for the vendor, without a plate, a
+  login or a password in it. `make support-view` opens it at the vendor's.
+- `make backup` makes an encrypted backup of everything that the platform cannot get back by itself, `make restore` puts
+  one back, and `make backup-drill` loses the demo and compares.
+- Fixed, in all versions before: after a restart of the API, or as soon as new records had made up for the missing ones,
+  the platform took an audit log whose end had been cut off for a whole one.
+- PostgreSQL and ClickHouse wrote plates into their logs when a statement failed or was slow. They no longer do.
+- A service reports ready only when the database has the tables of its version, so the order of a start does not matter.
+- A manual for the administrator of a site, `docs/operating.md`, and three decision records.
+
 ## 0.4.0, 2026-12-23
 
 Exchange between independent sites and a centre.
