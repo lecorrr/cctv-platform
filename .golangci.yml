@@ -35,12 +35,14 @@ linters:
         # The rules of the domain are tested without a database and without a network, see ARCHITECTURE.md.
         core:
           files:
-            - "**/internal/{access,alert,audit,detection,licence,plate,sealed,search,video,watchlist}/*.go"
+            - "**/internal/{access,alert,audit,detection,exchange,licence,pki,plate,sealed,search,video,watchlist}/*.go"
           deny:
             - pkg: github.com/lecorrr/cctv-platform/internal/bus
               desc: the core does not know how messages travel
             - pkg: github.com/lecorrr/cctv-platform/internal/clickhouse
               desc: the core does not know where detections are kept
+            - pkg: github.com/lecorrr/cctv-platform/internal/link
+              desc: the core does not know how sites are connected
             - pkg: github.com/lecorrr/cctv-platform/internal/mediamtx
               desc: the core does not know who records
             - pkg: github.com/lecorrr/cctv-platform/internal/onvif
