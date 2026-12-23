@@ -45,7 +45,7 @@ func TestTheLicence(t *testing.T) {
 	status, answer := i.call(i.signIn("operator"), "GET", "/v1/licence", nil)
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, "trial", answer["state"])
-	assert.Equal(t, []any{"search", "appearance-search", "video"}, answer["features"])
+	assert.Equal(t, []any{"search", "appearance-search", "video", "exchange"}, answer["features"])
 	assert.Equal(t, object{"used": 2.0, "covered": 16.0}, answer["cameras"])
 	assert.Equal(t, http.StatusOK, search())
 	assert.Equal(t, http.StatusOK, similar())

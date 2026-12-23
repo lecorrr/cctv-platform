@@ -51,6 +51,17 @@ func TestFindReturnsEveryPlateAMisreadCouldBe(t *testing.T) {
 	assert.Len(t, list.Find("AA10O0BB", 0.6, noon), 2)
 }
 
+func TestTheSiteAndItsCentreLookForTheSamePlate(t *testing.T) {
+	own, ofTheCentre := entry("AA1234BB"), entry("AA1234BB")
+	list := watchlist.NewList([]watchlist.Entry{own, ofTheCentre})
+	assert.Equal(t, []watchlist.Match{{Entry: own}, {Entry: ofTheCentre}}, list.Find("AA1234BB", 0.99, noon))
+	assert.Equal(t, []watchlist.Match{{Entry: own, Lookalike: true}, {Entry: ofTheCentre, Lookalike: true}}, list.Find("AA12348B", 0.5, noon))
+
+	own.ExpiresAt = noon
+	list = watchlist.NewList([]watchlist.Entry{own, ofTheCentre})
+	assert.Equal(t, []watchlist.Match{{Entry: ofTheCentre}}, list.Find("AA1234BB", 0.99, noon), "one of them has expired")
+}
+
 func TestEmptyListFindsNothing(t *testing.T) {
 	assert.Empty(t, watchlist.NewList(nil).Find("AA1234BB", 0.5, noon))
 }

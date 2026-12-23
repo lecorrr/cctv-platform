@@ -68,11 +68,12 @@ func (s *Store) LicenceRecord(ctx context.Context) (licence.Record, licence.Usag
 func readUsage(ctx context.Context, tx pgx.Tx) (licence.Usage, error) {
 	var u licence.Usage
 	err := tx.QueryRow(ctx, `
-		SELECT count(*), count(s.camera_id)
+		SELECT count(*), count(s.camera_id),
+		       EXISTS (SELECT singleton FROM centre) OR EXISTS (SELECT singleton FROM uplink)
 		FROM cameras c JOIN devices d ON d.id = c.device_id LEFT JOIN camera_streams s ON s.camera_id = c.id
-		WHERE d.revoked_at IS NULL`).Scan(&u.Cameras, &u.WithVideo)
+		WHERE d.revoked_at IS NULL`).Scan(&u.Cameras, &u.WithVideo, &u.Exchange)
 	if err != nil {
-		return u, fmt.Errorf("count the cameras: %w", err)
+		return u, fmt.Errorf("read what is in use: %w", err)
 	}
 	return u, nil
 }

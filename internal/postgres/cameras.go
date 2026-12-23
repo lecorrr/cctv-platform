@@ -26,12 +26,21 @@ type Camera struct {
 // Every read of alerts and cameras by a user goes through this condition. $1 is the user.
 const visibleCameras = `SELECT c.id FROM cameras c JOIN user_camera_groups g ON g.group_id = c.group_id WHERE g.user_id = $1`
 
+const selectCamera = `
+	SELECT c.id, c.name, g.name, s.online, s.since, s.checked_at
+	FROM cameras c JOIN camera_groups g ON g.id = c.group_id LEFT JOIN camera_streams s ON s.camera_id = c.id`
+
 func (s *Store) VisibleCameras(ctx context.Context, userID uuid.UUID) ([]Camera, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT c.id, c.name, g.name, s.online, s.since, s.checked_at
-		FROM cameras c JOIN camera_groups g ON g.id = c.group_id LEFT JOIN camera_streams s ON s.camera_id = c.id
-		WHERE c.id IN (`+visibleCameras+`)
-		ORDER BY g.name, c.name`, userID)
+	return s.readCameras(ctx, selectCamera+` WHERE c.id IN (`+visibleCameras+`) ORDER BY g.name, c.name`, userID)
+}
+
+// EveryCamera is for the centre of this site, which may search all of them.
+func (s *Store) EveryCamera(ctx context.Context) ([]Camera, error) {
+	return s.readCameras(ctx, selectCamera)
+}
+
+func (s *Store) readCameras(ctx context.Context, sql string, args ...any) ([]Camera, error) {
+	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read cameras: %w", err)
 	}

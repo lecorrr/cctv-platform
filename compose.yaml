@@ -165,6 +165,8 @@ services:
       ALERTER_DB_PASSWORD: ${ALERTER_DB_PASSWORD:?run make secrets}
       RECORDER_DB_PASSWORD: ${RECORDER_DB_PASSWORD:?run make secrets}
       API_DB_PASSWORD: ${API_DB_PASSWORD:?run make secrets}
+      CENTRE_DB_PASSWORD: ${CENTRE_DB_PASSWORD:?run make secrets}
+      UPLINK_DB_PASSWORD: ${UPLINK_DB_PASSWORD:?run make secrets}
     # The first to mount a new volume decides whom it belongs to.
     volumes:
       - recordings:/recordings

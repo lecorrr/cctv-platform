@@ -124,6 +124,12 @@ func TestInstallingALicence(t *testing.T) {
 	assert.Equal(t, "first", r.Text)
 	assert.WithinDuration(t, time.Now(), r.LatestAt, time.Minute)
 
+	require.NoError(t, s.owner.MakeCentre(t.Context(), "admin", postgres.Centre{Address: "x:1", Certificate: []byte("x"), PrivateKey: []byte("x")}))
+	_, usage = s.record(t)
+	assert.True(t, usage.Exchange)
+	require.ErrorIs(t, s.owner.InstallLicence(t.Context(), "admin", terms(t, r.Installation, 10, licence.Video), "text"), licence.ErrNotCovered, "it is a centre")
+	require.NoError(t, s.db.Exec(`DELETE FROM centre`))
+
 	require.NoError(t, s.db.Exec(aheadOfTime))
 	require.NoError(t, s.owner.InstallLicence(t.Context(), "admin", first, "first"))
 	r, _ = s.record(t)

@@ -37,7 +37,7 @@ func StartPostgres(t *testing.T) *Postgres {
 	require.NoError(t, err)
 	defer admin.Close(ctx)
 
-	for _, role := range []string{"cctv_ingest", "cctv_alerter", "cctv_recorder", "cctv_api"} {
+	for _, role := range []string{"cctv_ingest", "cctv_alerter", "cctv_recorder", "cctv_api", "cctv_centre", "cctv_uplink"} {
 		_, err := admin.Exec(ctx, fmt.Sprintf(`DO $$ BEGIN
 			CREATE ROLE %s LOGIN PASSWORD 'test';
 		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`, role))

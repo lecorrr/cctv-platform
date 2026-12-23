@@ -21,17 +21,24 @@ type WatchEntry struct {
 	Priority  alert.Priority
 	Active    bool
 	ExpiresAt *time.Time
+	// For an entry of the centre a login there.
 	CreatedBy string
 	CreatedAt time.Time
+	// Nil also when the centre removed it.
 	RemovedBy *string
 	RemovedAt *time.Time
+	// This installation is a centre, and all of its sites look for the plate too.
+	Shared bool
+	// The entry belongs to the centre of this site, which alone can remove it.
+	FromCentre bool
 }
 
 const inForce = `(w.removed_at IS NULL AND (w.expires_at IS NULL OR w.expires_at > now()))`
 
 const selectWatchEntry = `
-	SELECT w.id, w.plate, w.reason, w.priority, ` + inForce + `, w.expires_at, c.login, w.created_at, r.login, w.removed_at
-	FROM watch_entries w JOIN users c ON c.id = w.created_by LEFT JOIN users r ON r.id = w.removed_by`
+	SELECT w.id, w.plate, w.reason, w.priority, ` + inForce + `, w.expires_at, coalesce(c.login, w.centre_user), w.created_at,
+	       r.login, w.removed_at, w.shared_revision IS NOT NULL, w.centre_user IS NOT NULL
+	FROM watch_entries w LEFT JOIN users c ON c.id = w.created_by LEFT JOIN users r ON r.id = w.removed_by`
 
 // WatchedPlates returns the entries in force, for matching.
 func (s *Store) WatchedPlates(ctx context.Context) ([]watchlist.Entry, error) {
@@ -85,15 +92,26 @@ type NewWatchEntry struct {
 	Reason    string
 	Priority  alert.Priority
 	ExpiresAt *time.Time
+	// For all sites of this centre.
+	Shared bool
 }
 
 func (s *Store) AddWatchEntry(ctx context.Context, user User, remoteIP string, n NewWatchEntry) (WatchEntry, error) {
 	var entry WatchEntry
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if n.Shared {
+			var centre bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT singleton FROM centre)`).Scan(&centre); err != nil {
+				return fmt.Errorf("look whether this is a centre: %w", err)
+			}
+			if !centre {
+				return fmt.Errorf("%w: this installation is not a centre, so it has no sites to share a plate with", ErrConflict)
+			}
+		}
 		// An expired entry still holds the plate, since an index cannot depend on the time.
 		if _, err := tx.Exec(ctx, `
 			UPDATE watch_entries SET removed_at = now(), removed_by = $2
-			WHERE plate = $1 AND removed_at IS NULL AND expires_at <= now()`, n.Plate, user.ID); err != nil {
+			WHERE plate = $1 AND removed_at IS NULL AND centre_user IS NULL AND expires_at <= now()`, n.Plate, user.ID); err != nil {
 			return fmt.Errorf("retire the expired entry: %w", err)
 		}
 		var id uuid.UUID
@@ -106,6 +124,16 @@ func (s *Store) AddWatchEntry(ctx context.Context, user User, remoteIP string, n
 		if err != nil {
 			return fmt.Errorf("add watch entry: %w", err)
 		}
+		err = appendAudit(ctx, tx, audit.Entry{Actor: user.Login, Action: audit.WatchEntryAdded, Object: id.String(),
+			Reason: n.Reason, Details: audit.Details("plate", n.Plate, "priority", n.Priority, "shared", n.Shared), RemoteIP: remoteIP})
+		if err != nil {
+			return err
+		}
+		if n.Shared {
+			if err := setSharedRevision(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		rows, err := tx.Query(ctx, selectWatchEntry+` WHERE w.id = $1`, id)
 		if err != nil {
 			return fmt.Errorf("read watch entry: %w", err)
@@ -114,25 +142,45 @@ func (s *Store) AddWatchEntry(ctx context.Context, user User, remoteIP string, n
 		if err != nil {
 			return fmt.Errorf("read watch entry: %w", err)
 		}
-		return appendAudit(ctx, tx, audit.Entry{Actor: user.Login, Action: audit.WatchEntryAdded, Object: id.String(),
-			Reason: n.Reason, Details: audit.Details("plate", n.Plate, "priority", n.Priority), RemoteIP: remoteIP})
+		return nil
 	})
 	return entry, err
+}
+
+// setSharedRevision goes after the audit record of the change. Its writer holds the lock of the log until the commit, so
+// changes become visible in the order of their revisions.
+func setSharedRevision(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE watch_entries SET shared_revision = (SELECT max(seq) FROM audit_records) WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("number a change of the shared watchlist: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) RemoveWatchEntry(ctx context.Context, user User, remoteIP string, id uuid.UUID) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		var plate string
+		var shared, fromCentre bool
 		err := tx.QueryRow(ctx, `
-			UPDATE watch_entries SET removed_at = now(), removed_by = $2 WHERE id = $1 AND removed_at IS NULL RETURNING plate`,
-			id, user.ID).Scan(&plate)
+			SELECT plate, shared_revision IS NOT NULL, centre_user IS NOT NULL
+			FROM watch_entries WHERE id = $1 AND removed_at IS NULL FOR NO KEY UPDATE`, id).Scan(&plate, &shared, &fromCentre)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: no watch entry %s in force", ErrNotFound, id)
 		}
 		if err != nil {
+			return fmt.Errorf("read watch entry: %w", err)
+		}
+		if fromCentre {
+			return fmt.Errorf("%w: this plate comes from the centre, which alone can remove it", ErrConflict)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE watch_entries SET removed_at = now(), removed_by = $2 WHERE id = $1`, id, user.ID); err != nil {
 			return fmt.Errorf("remove watch entry: %w", err)
 		}
-		return appendAudit(ctx, tx, audit.Entry{Actor: user.Login, Action: audit.WatchEntryRemoved, Object: id.String(),
+		err = appendAudit(ctx, tx, audit.Entry{Actor: user.Login, Action: audit.WatchEntryRemoved, Object: id.String(),
 			Details: audit.Details("plate", plate), RemoteIP: remoteIP})
+		if err != nil || !shared {
+			return err
+		}
+		return setSharedRevision(ctx, tx, id)
 	})
 }

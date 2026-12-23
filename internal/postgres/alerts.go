@@ -122,10 +122,13 @@ func (s *Store) RecordSighting(ctx context.Context, sg alert.Sighting) (bool, er
 	changed := false
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		a := alert.Alert{WatchEntryID: sg.WatchEntryID, CameraID: sg.CameraID}
+		// 0 for an alert that the centre has to hear of, nil for another one.
+		var centreVersion *int
 		// The lock makes sightings of one plate wait for each other, so two of them cannot both raise an alert.
 		err := tx.QueryRow(ctx, `
-			SELECT plate, priority FROM watch_entries WHERE id = $1 AND removed_at IS NULL FOR NO KEY UPDATE`, sg.WatchEntryID).
-			Scan(&a.PlateWatched, &a.Priority)
+			SELECT plate, priority, CASE WHEN centre_user IS NOT NULL THEN 0 END
+			FROM watch_entries WHERE id = $1 AND removed_at IS NULL FOR NO KEY UPDATE`, sg.WatchEntryID).
+			Scan(&a.PlateWatched, &a.Priority, &centreVersion)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -160,10 +163,10 @@ func (s *Store) RecordSighting(ctx context.Context, sg alert.Sighting) (bool, er
 			Scan(&a.ID, &a.Version, &a.Status, &a.PlateRead, &a.Lookalike, &a.Sightings, &a.FirstSeenAt, &a.LastSeenAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = tx.QueryRow(ctx, `
-				INSERT INTO alerts (watch_entry_id, camera_id, plate_read, lookalike, first_seen_at, last_seen_at)
-				VALUES ($1, $2, $4, $5, $3, $3)
+				INSERT INTO alerts (watch_entry_id, camera_id, plate_read, lookalike, first_seen_at, last_seen_at, centre_version)
+				VALUES ($1, $2, $4, $5, $3, $3, $6)
 				RETURNING id, version, status, plate_read, lookalike, sightings, first_seen_at, last_seen_at`,
-				sg.WatchEntryID, sg.CameraID, sg.SeenAt, sg.PlateRead, sg.Lookalike).
+				sg.WatchEntryID, sg.CameraID, sg.SeenAt, sg.PlateRead, sg.Lookalike, centreVersion).
 				Scan(&a.ID, &a.Version, &a.Status, &a.PlateRead, &a.Lookalike, &a.Sightings, &a.FirstSeenAt, &a.LastSeenAt)
 		}
 		if err != nil {

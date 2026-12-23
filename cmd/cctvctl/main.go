@@ -125,6 +125,8 @@ func setup(ctx context.Context, _ []string) error {
 			Alerter  string `env:"ALERTER_DB_PASSWORD,required,unset"`
 			Recorder string `env:"RECORDER_DB_PASSWORD,required,unset"`
 			API      string `env:"API_DB_PASSWORD,required,unset"`
+			Centre   string `env:"CENTRE_DB_PASSWORD,required,unset"`
+			Uplink   string `env:"UPLINK_DB_PASSWORD,required,unset"`
 		}
 		Sizes      bus.Sizes
 		ClickHouse clickhouse.Config
@@ -133,7 +135,10 @@ func setup(ctx context.Context, _ []string) error {
 	if err != nil {
 		return err
 	}
-	roles := map[string]string{"cctv_ingest": cfg.Roles.Ingest, "cctv_alerter": cfg.Roles.Alerter, "cctv_recorder": cfg.Roles.Recorder, "cctv_api": cfg.Roles.API}
+	roles := map[string]string{
+		"cctv_ingest": cfg.Roles.Ingest, "cctv_alerter": cfg.Roles.Alerter, "cctv_recorder": cfg.Roles.Recorder, "cctv_api": cfg.Roles.API,
+		"cctv_centre": cfg.Roles.Centre, "cctv_uplink": cfg.Roles.Uplink,
+	}
 	if err := postgres.SetUpRoles(ctx, cfg.Database.URL, roles); err != nil {
 		return err
 	}

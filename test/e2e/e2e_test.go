@@ -85,6 +85,7 @@ func (p *platform) env(role, user string) []string {
 		"MEDIA_CONTROL_URL="+p.media.ControlURL, "MEDIA_PLAYBACK_URL="+p.media.PlaybackURL, "MEDIA_USER="+media.User, "MEDIA_PASSWORD="+media.Password,
 		"RECORDINGS_MAX_AGE=1h", "VIDEO_FOLDER="+p.videos, "CAMERA_SECRET="+strings.Repeat("secret", 8),
 		"INGEST_DB_PASSWORD=test", "ALERTER_DB_PASSWORD=test", "RECORDER_DB_PASSWORD=test", "API_DB_PASSWORD=test",
+		"CENTRE_DB_PASSWORD=test", "UPLINK_DB_PASSWORD=test",
 	)
 }
 

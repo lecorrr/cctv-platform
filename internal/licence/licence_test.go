@@ -239,6 +239,7 @@ func TestALicenceHasToCoverWhatIsInUse(t *testing.T) {
 	require.NoError(t, without.Fits(licence.Usage{Cameras: 12}))
 	require.ErrorIs(t, with.Fits(licence.Usage{Cameras: 13}), licence.ErrNotCovered)
 	require.ErrorIs(t, without.Fits(licence.Usage{Cameras: 1, WithVideo: 1}), licence.ErrNotCovered)
+	require.ErrorIs(t, with.Fits(licence.Usage{Cameras: 1, Exchange: true}), licence.ErrNotCovered)
 }
 
 func FuzzParse(f *testing.F) {

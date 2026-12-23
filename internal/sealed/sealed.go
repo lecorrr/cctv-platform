@@ -10,8 +10,11 @@ import (
 	"fmt"
 )
 
-// Cameras is the purpose of the key for the addresses of cameras.
-const Cameras = "cctv-platform camera addresses"
+// What a key is for.
+const (
+	Cameras  = "cctv-platform camera addresses"
+	Exchange = "cctv-platform keys between sites"
+)
 
 const shortestSecret = 32
 

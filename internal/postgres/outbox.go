@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/lecorrr/cctv-platform/internal/alert"
+	"github.com/lecorrr/cctv-platform/internal/exchange"
+	"github.com/lecorrr/cctv-platform/internal/gen/eventsv1"
 )
 
 const (
@@ -31,6 +34,13 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, subject, id string, msg proto.M
 		return fmt.Errorf("write outbox: %w", err)
 	}
 	return nil
+}
+
+// addSiteAlertToOutbox announces a change that a site has reported.
+func addSiteAlertToOutbox(ctx context.Context, tx pgx.Tx, siteID uuid.UUID, a exchange.Alert) error {
+	return writeOutbox(ctx, tx, alert.SiteSubject(siteID), alert.SiteMessageID(siteID, a.ID, a.Version), &eventsv1.SiteAlertChanged{
+		SiteId: siteID.String(), AlertId: a.ID.String(), Version: int32(a.Version),
+	})
 }
 
 type OutboxMessage struct {

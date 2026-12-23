@@ -23,9 +23,11 @@ type Feature string
 const (
 	AppearanceSearch Feature = "appearance-search"
 	Video            Feature = "video"
+	// Exchange is for a centre and for each of its sites.
+	Exchange Feature = "exchange"
 )
 
-func Features() []Feature { return []Feature{AppearanceSearch, Video} }
+func Features() []Feature { return []Feature{AppearanceSearch, Video, Exchange} }
 
 const format = 1
 

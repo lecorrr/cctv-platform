@@ -145,6 +145,8 @@ type Usage struct {
 	Cameras int `json:"cameras"`
 	// Those that are recorded.
 	WithVideo int `json:"with_video"`
+	// It is a centre, or the site of one.
+	Exchange bool `json:"exchange"`
 }
 
 // Fits refuses terms that do not cover what is in use. Nothing that works is switched off by a new licence, so one that
@@ -155,6 +157,9 @@ func (t Terms) Fits(u Usage) error {
 	}
 	if u.WithVideo > 0 && !t.Covers(Video) {
 		return fmt.Errorf("%w: it does not include %s, and %d cameras are recorded", ErrNotCovered, Video, u.WithVideo)
+	}
+	if u.Exchange && !t.Covers(Exchange) {
+		return fmt.Errorf("%w: it does not include %s, and this installation is a centre or the site of one", ErrNotCovered, Exchange)
 	}
 	return nil
 }
