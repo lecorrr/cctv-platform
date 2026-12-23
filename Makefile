@@ -3,8 +3,9 @@ BUF := npx --yes @bufbuild/buf@1.76.0
 GOLANGCI := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 CODEGEN := go tool -modfile=tools/go.mod oapi-codegen
 RUN := docker compose --progress quiet run --rm
+CENTRE := docker compose --env-file .env.centre
 VENDOR := docker run --rm --interactive --network none --user "$$(id -u):$$(id -g)" --volume "$(CURDIR)/.vendor:/vendor" --workdir /vendor cctv-platform-vendor
-OURS := label=com.docker.compose.project=cctv-platform
+OURS := label=com.docker.compose.project
 TEST_COMPOSE := docker compose --file test/compose.yaml
 
 PLATE ?=
@@ -13,7 +14,7 @@ REASON ?= demo search from the terminal
 CUSTOMER ?= Demo site
 CAMERAS ?= 50
 UNTIL ?= $(shell date -d '+1 year' +%F)
-FEATURES ?= appearance-search,video
+FEATURES ?= appearance-search,video,exchange
 AGAINST ?= main
 
 .PHONY: help
@@ -21,6 +22,7 @@ help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: secrets image up demo alerts cameras discover video search audit licence smoke drill status logs ps down destroy
+.PHONY: centre centre-alerts centre-search centre-sites centre-drill centre-destroy
 secrets: ## create .env with random passwords, or add what an update needs
 	@deploy/secrets.sh
 
@@ -74,24 +76,50 @@ smoke: ## check the running demo: an alert, a search, a video, the audit log
 drill: ## take the databases of the running demo away one by one and check what still works
 	@deploy/drill.sh
 
+centre: ## start a second installation as the centre of the demo, and let the demo join it
+	@deploy/centre.sh
+
+centre-alerts: ## follow what the sites report to the centre
+	@$(CENTRE) --progress quiet run --rm opcli alerts
+
+centre-search: ## search the sites from the centre: PLATE=AA1234BB MATCH=exact|pattern|similar
+	@$(CENTRE) --progress quiet run --rm opcli search -sites -plate '$(PLATE)' -match '$(MATCH)' -reason '$(REASON)'
+
+centre-sites: ## show the sites of the centre and how they are doing
+	@$(CENTRE) --progress quiet run --rm opcli sites
+
+centre-drill: ## cut the line between the demo and its centre and check what still works
+	@deploy/centre-drill.sh
+
+centre-destroy: ## delete the centre of the demo; the site leaves it
+	-@$(RUN) --no-TTY ctl uplink leave < /dev/null
+	@$(MAKE) --no-print-directory remove PROJECT=cctv-centre
+	rm -f .env.centre
+
 status: ## compare the stream with the search databases
 	@$(RUN) ctl status
 
 logs: ## follow the logs of the services
-	docker compose logs --follow --tail 50 ingest indexer alerter recorder api mediamtx
+	docker compose logs --follow --tail 50 ingest indexer alerter recorder api centre uplink mediamtx
 
 ps: ## show the state of the containers
 	docker compose --profile demo ps
 
 down: ## stop everything and keep the data
+	@if [ -e .env.centre ]; then $(CENTRE) down; fi
 	docker compose --profile demo down
 
 destroy: ## stop everything and delete the data and the passwords
-	@# By label and not with Compose, which would want the .env that may be missing.
-	docker ps --all --quiet --filter $(OURS) | xargs --no-run-if-empty docker rm --force
-	docker volume ls --quiet --filter $(OURS) | xargs --no-run-if-empty docker volume rm
-	docker network ls --quiet --filter $(OURS) | xargs --no-run-if-empty docker network rm
-	rm -f .env
+	@$(MAKE) --no-print-directory remove PROJECT=cctv-centre
+	@$(MAKE) --no-print-directory remove PROJECT=cctv-platform
+	rm -f .env .env.centre
+
+# By label and not with Compose, which would want the .env that may be missing.
+.PHONY: remove
+remove:
+	docker ps --all --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker rm --force
+	docker volume ls --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker volume rm
+	docker network ls --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker network rm
 
 .PHONY: check lint lint-contracts breaking test test-integration generate bench
 check: lint lint-contracts test ## lint and run the tests that need no databases
@@ -114,6 +142,7 @@ test-integration: ## run all tests against real databases in containers
 	. test/env.sh && go test -race -tags integration ./...; status=$$?; $(TEST_COMPOSE) down --volumes; exit $$status
 
 generate: ## regenerate the code from the contracts
+	rm -rf internal/gen/eventsv1 internal/gen/exchangev1
 	$(BUF) generate
 	$(CODEGEN) -config api/openapi/codegen/ingest.yaml api/openapi/ingest.yaml
 	$(CODEGEN) -config api/openapi/codegen/operator.yaml api/openapi/operator.yaml

@@ -22,4 +22,5 @@ The simulator reports 20 vehicles a second from 12 cameras, and four of them hav
   make licence                         a licence as a customer gets it, signed and installed
   make search PLATE='*77*' MATCH=pattern
   LOGIN=iryna make audit               who searched for what, as the auditor
+  make centre                          a second installation as the centre of this one
 TEXT

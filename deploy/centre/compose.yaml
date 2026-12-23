@@ -1,0 +1,15 @@
+# The centre of the demo is a second installation on the same machine, see deploy/centre.sh. This file goes on top of
+# compose.yaml and puts it where the first installation looks for it.
+services:
+  centre:
+    networks:
+      backend:
+      edge:
+      line:
+        aliases: [centre.demo]
+
+networks:
+  # On this network the first installation goes out.
+  line:
+    name: cctv-platform_outside
+    external: true
