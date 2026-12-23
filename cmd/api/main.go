@@ -1,8 +1,9 @@
-// Command api serves operators, analysts and auditors.
+// Command api serves operators, analysts and auditors: the API below /v1, and everywhere else the page that uses it.
 package main
 
 import (
 	"context"
+	"net/http"
 	"net/netip"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -18,6 +19,7 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/relay"
 	"github.com/lecorrr/cctv-platform/internal/service"
 	"github.com/lecorrr/cctv-platform/internal/videofiles"
+	"github.com/lecorrr/cctv-platform/web"
 )
 
 type config struct {
@@ -81,5 +83,8 @@ func setup(s *service.Service, cfg config) error {
 	s.Go("outbox", outbox.Run)
 	s.Go("audit head", func(ctx context.Context) error { return operator.KeepAuditHead(ctx, deps) })
 	s.Go("backups", func(ctx context.Context) error { return operator.WatchBackups(ctx, deps) })
-	return s.ServeHTTP("api", cfg.Addr, handler)
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", handler)
+	mux.Handle("/", web.Handler())
+	return s.ServeHTTP("api", cfg.Addr, mux)
 }

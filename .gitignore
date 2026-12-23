@@ -11,3 +11,4 @@ testdata/fuzz/
 /support-*.tar.gz
 /.support/
 /.backup.lock
+node_modules/

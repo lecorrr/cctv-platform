@@ -38,6 +38,8 @@ jobs:
         run: make test-alarms
       - name: The Helm chart says what compose.yaml says
         run: make test-chart
+      - name: The operators' page fits the contract, and its live stream survives a broken line
+        run: make test-page
       - name: Contracts
         run: make lint-contracts
       - name: The events stay readable for services that are not updated yet
@@ -73,6 +75,11 @@ jobs:
       - run: make demo
       - name: Alerts arrive, searches answer and the audit log is intact
         run: make smoke
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The operators' page works in a browser
+        run: make test-browser
       - name: The vendor signs a licence and the site installs it
         run: make licence
       - name: The dashboard is there, and it reaches the metrics
@@ -156,16 +163,19 @@ jobs:
           sudo install --directory --owner 65532 --group 65532 /mnt/backups
           sudo sed -i 's/^host: .*/host: cctv.test/; s/^tlsSecret: .*/tlsSecret: platform-tls/; s|^backupFolder: .*|backupFolder: /mnt/backups|' /etc/cctv-platform/values.yaml
           sudo ./install.sh
-          asks_who_it_is() {
+          answers() {
+            want=$1
+            shift
             for _ in $(seq 40); do
               code=$(curl --silent --output /dev/null --write-out '%{http_code}' --cacert tls.crt --resolve cctv.test:443:127.0.0.1 "$@" || true)
-              [ "$code" != 401 ] || return 0
+              [ "$code" != "$want" ] || return 0
               sleep 2
             done
-            echo "$code instead of 401: $*" && return 1
+            echo "$code instead of $want: $*" && return 1
           }
-          asks_who_it_is https://cctv.test/v1/alerts
-          asks_who_it_is --request POST --header 'Content-Type: application/json' --data '{}' https://cctv.test/v1/detections
+          answers 200 https://cctv.test/
+          answers 401 https://cctv.test/v1/alerts
+          answers 401 --request POST --header 'Content-Type: application/json' --data '{}' https://cctv.test/v1/detections
       - name: An update to the second version, and back again
         working-directory: ${{ runner.temp }}
         run: |

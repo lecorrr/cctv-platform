@@ -1,0 +1,144 @@
+/* Overpass comes from the lettering of road signs, and Barlow from car plates. Both are here, because a site has no
+   internet. Barlow is for plates and for nothing else. */
+@font-face { font-family: Overpass; src: url("/fonts/overpass-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+@font-face {
+  font-family: Overpass; src: url("/fonts/overpass-cyrillic-wght-normal.woff2") format("woff2"); font-weight: 100 900;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face { font-family: "Barlow Condensed"; src: url("/fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); font-weight: 600; }
+
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#dde2e3, #222627);
+  --panel: light-dark(#f3f5f5, #2d3234);
+  --line: light-dark(#bcc5c8, #474f52);
+  --ink: light-dark(#191d1f, #eceeed);
+  --quiet: light-dark(#525c61, #adb6b9);
+  --sign: #1764c0;
+  --link: light-dark(#0b57b0, #7db4f5);
+  --warning: #ffcc00;
+  --stop: light-dark(#ac2018, #ff9486);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column;
+  font: 1rem/1.4 Overpass, sans-serif; font-variant-numeric: tabular-nums;
+  background: var(--ground); color: var(--ink);
+}
+h1, h2, p, dl, dd { margin: 0; }
+h1 { font-size: 1.75rem; line-height: 1.15; font-weight: 700; text-wrap: balance; }
+h2 { font-size: 1rem; font-weight: 700; }
+small { font-size: .875rem; color: var(--quiet); }
+.empty, .quiet { color: var(--quiet); }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { padding: .45rem .8rem; border: 1px solid var(--line); border-radius: 3px; background: var(--panel); cursor: pointer; }
+button:hover { border-color: var(--quiet); }
+button:disabled { opacity: .55; cursor: default; }
+button.primary { background: var(--sign); border-color: var(--sign); color: #fff; font-weight: 600; }
+input, select, textarea { padding: .45rem .6rem; border: 1px solid var(--quiet); border-radius: 3px; background: var(--panel); }
+textarea { resize: vertical; }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 1px; }
+.field { display: grid; gap: .25rem; align-content: start; }
+.check { display: flex; gap: .5rem; align-items: center; }
+.check input { width: 1.1rem; height: 1.1rem; }
+
+/* A plate as it is on the car: the strip with the flag, and black on white in every light. */
+.plate {
+  display: inline-flex; align-items: stretch; overflow: hidden; white-space: nowrap; vertical-align: middle;
+  font: 600 1.6em/1 "Barlow Condensed", Overpass, sans-serif; letter-spacing: .02em;
+  background: #fbfbf7; color: #14171a; border: 1px solid #14171a; border-radius: .14em;
+}
+.plate::before {
+  content: "UA"; display: flex; align-items: flex-end; padding: 0 .3em .3em; font-size: .36em; letter-spacing: 0; color: #fff;
+  background: linear-gradient(#4c9be8 50%, #ffd500 50%) center .4em / 1.1em .75em no-repeat #0b4ea2;
+}
+.plate-text { padding: .1em .22em .14em; }
+.plate mark { background: var(--warning); color: inherit; padding: 0 .04em; margin: 0 .02em; box-shadow: 0 0 0 .04em var(--warning); }
+
+.sign-in { display: grid; gap: 1rem; width: min(22rem, 100% - 2rem); margin: 16vh auto auto; }
+.sign-in [role="alert"] { color: var(--stop); }
+.sign-in [role="alert"]:empty { display: none; }
+.sign-in button:last-child { justify-self: start; border-color: transparent; background: none; color: var(--link); padding-left: 0; }
+
+.top { display: flex; align-items: center; gap: 1rem; padding: 0 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+nav { display: flex; align-self: stretch; margin-left: -.75rem; }
+nav button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: .9rem .75rem .75rem; background: none; }
+nav button[aria-current] { border-bottom-color: var(--ink); font-weight: 700; }
+.line { margin-left: auto; color: var(--quiet); }
+.line[data-state="lost"] { color: var(--stop); font-weight: 700; }
+.who { display: grid; line-height: 1.15; text-align: right; }
+
+main { flex: 1; min-height: 0; }
+main > .empty { padding: 2rem 1rem; max-width: 60ch; }
+.said { position: fixed; right: 1rem; bottom: 1rem; max-width: 40ch; padding: .8rem 1rem; background: var(--ink); color: var(--ground); border-radius: 3px; }
+.said:empty { display: none; }
+
+.alerts { display: grid; grid-template-columns: minmax(20rem, 26rem) 1fr; height: 100%; }
+.list { overflow-y: auto; border-right: 1px solid var(--line); }
+.list h2 { position: sticky; top: 0; z-index: 1; padding: .6rem 1rem; background: var(--ground); }
+.count { color: var(--quiet); font-weight: 400; }
+.rows .empty { padding: 0 1rem 1rem; }
+.row {
+  display: grid; grid-template-columns: auto 1fr auto; gap: .75rem; align-items: center; width: 100%; padding: .5rem 1rem .5rem .75rem;
+  text-align: left; border: 0; border-left: 4px solid transparent; border-radius: 0; background: none; line-height: 1.25;
+}
+.row + .row { box-shadow: 0 -1px var(--line); }
+.row:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
+.row[data-priority="high"] { border-left-color: var(--warning); }
+.row[aria-current] { background: var(--panel); }
+.row:focus-visible { outline-offset: -3px; }
+.row small, .extra { display: grid; }
+.extra { justify-items: end; }
+[data-status="closed"] .plate { opacity: .7; }
+.arrived { animation: arrived 2.5s ease-out; }
+@keyframes arrived { from { background: color-mix(in srgb, var(--warning) 55%, transparent); } }
+
+.details { display: grid; gap: 1.25rem; align-content: start; overflow-y: auto; padding: 1.25rem 1.5rem 3rem; background: var(--panel); }
+.details > * { max-width: 56rem; }
+.details header { display: flex; align-items: center; gap: 1rem; }
+.details header .plate { font-size: 3.25rem; }
+.details header strong { padding: .15rem .5rem; background: var(--warning); color: #14171a; }
+.back { display: none; justify-self: start; }
+.misread { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; }
+.misread p { flex-basis: 100%; color: var(--quiet); }
+.video { display: grid; place-content: center; justify-items: center; gap: .6rem; aspect-ratio: 16 / 9; padding: 1rem; text-align: center; background: #14171a; color: #c9cfd1; }
+.video:has(video) { display: block; padding: 0; }
+video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #14171a; }
+dl { display: grid; gap: .5rem; }
+dl div { display: grid; grid-template-columns: 10rem 1fr; }
+dt { color: var(--quiet); }
+.handling { display: grid; gap: .9rem; justify-items: start; }
+.handling .field { width: min(28rem, 100%); }
+
+.page { height: 100%; overflow-y: auto; padding: 1.25rem 1rem 3rem; }
+.search { display: flex; flex-wrap: wrap; gap: 1rem; align-items: start; margin-bottom: 1.25rem; }
+.search .field:has([minlength="10"]) { flex: 1 1 18rem; max-width: 36rem; }
+.search > button, .search > .check { margin-top: 1.65rem; }
+.search .field small { max-width: 40ch; }
+table { border-collapse: collapse; margin-top: .75rem; min-width: min(100%, 48rem); }
+th { font-weight: 400; color: var(--quiet); }
+th, td { padding: .45rem 1.25rem .45rem 0; text-align: left; border-bottom: 1px solid var(--line); }
+td .plate { font-size: 1.35em; }
+table + button { margin-top: 1rem; }
+[data-state="offline"] { color: var(--stop); font-weight: 700; }
+
+.recording { width: min(60rem, 100vw - 2rem); padding: 1rem; border: 1px solid var(--line); border-radius: 3px; background: var(--panel); color: inherit; }
+.recording[open] { display: grid; gap: .75rem; }
+.recording::backdrop { background: rgb(20 23 26 / .7); }
+
+@media (max-width: 56rem) {
+  .top { flex-wrap: wrap; gap: .5rem .75rem; padding-bottom: .5rem; }
+  nav { width: 100%; overflow-x: auto; }
+  .line { margin: 0 auto 0 0; }
+  .who small { display: none; }
+  .alerts { grid-template-columns: 1fr; }
+  .alerts.open .list, .alerts:not(.open) .details { display: none; }
+  .back { display: block; }
+  .details header .plate { font-size: 2.4rem; }
+  .page { overflow-x: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .arrived { animation: none; } }

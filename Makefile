@@ -26,7 +26,7 @@ AGAINST ?= main
 help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-.PHONY: secrets image up demo alerts cameras discover video search audit licence smoke drill status logs ps down destroy
+.PHONY: secrets image up demo page alerts cameras discover video search audit licence smoke drill status logs ps down destroy
 .PHONY: monitoring support support-view support-close backup backups restore backup-drill bundle
 .PHONY: centre centre-alerts centre-search centre-sites centre-drill centre-destroy
 secrets: ## create .env with random passwords, or add what an update needs
@@ -49,6 +49,10 @@ up: image ## build and start the platform
 
 demo: up ## start the platform with a made-up site and traffic
 	@deploy/demo.sh
+
+page: ## say where the operators' page is, and who can sign in there
+	@echo "http://$$(sed -n 's/^API_BIND=//p' .env):8480"
+	@echo "olena is a supervisor and andrii an operator, and their password is $$(sed -n 's/^DEMO_PASSWORD=//p' .env)"
 
 alerts: ## follow the live alerts
 	@$(RUN) opcli alerts
@@ -159,8 +163,8 @@ remove:
 	docker volume ls --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker volume rm
 	docker network ls --quiet --filter $(OURS)=$(PROJECT) | xargs --no-run-if-empty docker network rm
 
-.PHONY: check lint lint-contracts breaking test test-alarms test-chart test-integration generate bench
-check: lint lint-contracts test test-alarms test-chart ## lint and run the tests that need no databases
+.PHONY: check lint lint-contracts breaking test test-alarms test-chart test-page test-browser test-integration generate build-page bench
+check: lint lint-contracts test test-alarms test-chart test-page ## lint and run the tests that need no databases
 
 lint: ## lint the code
 	$(GOLANGCI) run
@@ -183,6 +187,16 @@ test-chart: ## check the Helm chart, and that it says the same as compose.yaml
 	$(HELM) lint --strict deploy/chart
 	HELM="$(HELM)" go test -count 1 -run 'Chart|Secret|Pod' ./deploy
 
+web/node_modules: web/package-lock.json
+	npm --prefix web ci
+	@touch web/node_modules
+
+test-page: web/node_modules ## check the types and the logic of the operators' page
+	cd web && npx tsc --noEmit && npx tsc -p test && npm test
+
+test-browser: web/node_modules ## use the page of the running demo in Chrome, as its operators do
+	@cd web && PASSWORD="$$(sed -n 's/^DEMO_PASSWORD=//p' ../.env)" npm run --silent browser
+
 test-integration: ## run all tests against real databases in containers
 	$(TEST_COMPOSE) up --detach --wait
 	. test/env.sh && go test -race -tags integration ./...; status=$$?; $(TEST_COMPOSE) down --volumes; exit $$status
@@ -192,6 +206,12 @@ generate: ## regenerate the code from the contracts
 	$(BUF) generate
 	$(CODEGEN) -config api/openapi/codegen/ingest.yaml api/openapi/ingest.yaml
 	$(CODEGEN) -config api/openapi/codegen/operator.yaml api/openapi/operator.yaml
+	npx --yes openapi-typescript@7.13.0 api/openapi/operator.yaml --default-non-nullable=false --output web/src/operator.d.ts
+	$(MAKE) --no-print-directory build-page
+
+build-page: web/node_modules ## compile the operators' page into web/static/js, which is part of the api service
+	rm -rf web/static/js
+	cd web && npx tsc
 
 bench: ## measure the searches on 10 million made-up detections, in databases of their own
 	$(TEST_COMPOSE) up --detach --wait

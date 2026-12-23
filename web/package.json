@@ -1,0 +1,16 @@
+{
+  "name": "cctv-platform-page",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/*.test.ts",
+    "browser": "node test/browser.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "playwright-core": "1.66.0",
+    "typescript": "7.0.2"
+  }
+}
