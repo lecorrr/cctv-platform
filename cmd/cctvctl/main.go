@@ -46,6 +46,10 @@ var commands = []command{
 	{"setup", "", "create or update the databases, the streams and the vector collection", setup},
 	{"status", "", "compare the stream with the search databases, and show what waits and which alarms there are", status},
 	{"support", "[-hours 6] > FILE.tar.gz", "pack what the vendor needs to find a fault, without plates, videos and passwords", packSupport},
+	{"backup collect", "[-settings FILE]", "write the detections and the settings into the work folder, see deploy/backup.sh", collectBackup},
+	{"backup record", "< REPORT", "write into the audit log that restic has made a backup", recordBackup},
+	{"restore detections", "", "put the detections of the work folder back, see deploy/restore.sh", restoreDetections},
+	{"restore finish", "-snapshot ID", "write the restore into the audit log, and look again at the detections since the backup", finishRestore},
 	{"user add", "-login NAME -role ROLE -groups A,B", "add a user; it asks for the password or reads it from a pipe", addUser},
 	{"user disable", "-login NAME", "disable a user and end their sessions", disableUser},
 	{"device add", "-name NAME -camera CAMERA=GROUP ...", "register a device with its cameras and print its key", addDevice},
@@ -373,7 +377,7 @@ func reindex(ctx context.Context, args []string) error {
 		return err
 	}
 	defer nc.Close()
-	if err := bus.Reindex(ctx, js, consumer); err != nil {
+	if err := bus.Rewind(ctx, js, time.Time{}, consumer); err != nil {
 		return err
 	}
 	fmt.Println("the indexer starts again from the oldest detection in the stream")

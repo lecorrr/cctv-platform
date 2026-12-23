@@ -34,6 +34,8 @@ jobs:
           version: v2.16.0
       - name: Unit tests
         run: make test
+      - name: The alarms go off when they should
+        run: make test-alarms
       - name: Contracts
         run: make lint-contracts
       - name: The events stay readable for services that are not updated yet
@@ -61,7 +63,7 @@ jobs:
   stack:
     name: Image and Compose stack
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,8 +73,16 @@ jobs:
         run: make smoke
       - name: The vendor signs a licence and the site installs it
         run: make licence
+      - name: The dashboard is there, and it reaches the metrics
+        run: |
+          make monitoring
+          admin="admin:$(sed -n 's/^GRAFANA_PASSWORD=//p' .env)"
+          curl --silent --show-error --fail --user "$admin" http://127.0.0.1:8484/api/dashboards/uid/cctv-site | grep -q '"provisioned":true'
+          curl --silent --show-error --fail --user "$admin" 'http://127.0.0.1:8484/api/datasources/proxy/uid/prometheus/api/v1/query?query=up' | grep -q '"service":"api"'
       - name: Every database goes away once, then the power
         run: script --quiet --return --command 'make drill' /dev/null # in a terminal, like at a desk
+      - name: Everything is lost and comes back from the backup
+        run: script --quiet --return --command 'make backup-drill' /dev/null
       - name: A centre joins, and the line to it is cut
         run: make centre && script --quiet --return --command 'make centre-drill' /dev/null
       - name: Logs

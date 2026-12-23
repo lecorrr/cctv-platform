@@ -118,6 +118,12 @@ groups:
         annotations:
           summary: "The audit log no longer has a record that it had: somebody has rewritten it, or the database is an older copy"
           first_step: "\"cctvctl audit verify\" names the record. The backups have the log as it was."
+      - alert: BackupMissing
+        expr: time() - max(backup_newest_timestamp_seconds) > 30 * 3600
+        labels: { severity: critical }
+        annotations:
+          summary: "There was no backup for {{ $value | humanizeDuration }}"
+          first_step: "Make one by hand and read what it says. Then look why the nightly one does not run."
 
   - name: licence and exchange
     rules:

@@ -107,7 +107,15 @@ func (d *databases) writeStatus(ctx context.Context, w io.Writer) error {
 	if noLicence == nil {
 		fmt.Fprintln(w, "licence:", describeLicence(view))
 	}
-	return errors.Join(noStream, noRows, noVectors, noVideos, noLicence, d.writeExchange(ctx, w), d.writeAlarms(ctx, w))
+	backup, made, unknown := d.store.NewestBackup(ctx)
+	switch {
+	case unknown != nil:
+	case made:
+		fmt.Fprintln(w, "backup: the newest is from", backup.Local().Format(time.DateTime))
+	default:
+		fmt.Fprintln(w, "backup: there is none yet")
+	}
+	return errors.Join(noStream, noRows, noVectors, noVideos, noLicence, unknown, d.writeExchange(ctx, w), d.writeAlarms(ctx, w))
 }
 
 func number(count uint64, err error) string {

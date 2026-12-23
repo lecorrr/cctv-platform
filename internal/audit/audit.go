@@ -40,6 +40,8 @@ const (
 	// InstallationMade is written once, when the platform is set up. The trial counts from it.
 	InstallationMade Action = "installation.create"
 	LicenceInstalled Action = "licence.install"
+	BackupMade       Action = "backup.make"
+	BackupRestored   Action = "backup.restore"
 
 	// At a centre.
 	CentreMade      Action = "centre.create"

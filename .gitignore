@@ -1,6 +1,7 @@
 /bin/
 /.env
-/.env.centre
+/.env.*
+!/.env.example
 /.vendor/
 /dist/
 *.test
@@ -9,3 +10,4 @@ testdata/fuzz/
 /*.mp4
 /support-*.tar.gz
 /.support/
+/.backup.lock

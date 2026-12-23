@@ -80,5 +80,6 @@ func setup(s *service.Service, cfg config) error {
 	s.Go("licence", standing.Run)
 	s.Go("outbox", outbox.Run)
 	s.Go("audit head", func(ctx context.Context) error { return operator.KeepAuditHead(ctx, deps) })
+	s.Go("backups", func(ctx context.Context) error { return operator.WatchBackups(ctx, deps) })
 	return s.ServeHTTP("api", cfg.Addr, handler)
 }

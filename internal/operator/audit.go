@@ -92,9 +92,14 @@ func describeAudit(r audit.Record) (operatorapi.AuditRecord, error) {
 
 const headInterval = time.Minute
 
-var auditLogBroken = promauto.NewGauge(prometheus.GaugeOpts{
-	Name: "audit_log_broken", Help: "1 while the audit log no longer has the record whose hash was copied last.",
-})
+var (
+	auditLogBroken = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "audit_log_broken", Help: "1 while the audit log no longer has the record whose hash was copied last.",
+	})
+	newestBackup = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "backup_newest_timestamp_seconds", Help: "When the newest backup was made, or when the platform was set up if there is none.",
+	})
+)
 
 // KeepAuditHead copies the head of the audit log to NATS whenever it has moved. Whoever cuts records off the end
 // of the table has to change the copy too, in another system with other credentials.
@@ -139,4 +144,22 @@ func copyAuditHead(ctx context.Context, deps Dependencies) (problem string, err 
 		return problem, nil
 	}
 	return "", bus.PublishAuditHead(ctx, deps.Stream, newest)
+}
+
+// WatchBackups keeps the time of the newest backup as a metric. Backups are made by somebody else, and the audit log
+// has a record of each.
+func WatchBackups(ctx context.Context, deps Dependencies) error {
+	for {
+		at, _, err := deps.Store.NewestBackup(ctx)
+		if err == nil {
+			newestBackup.Set(float64(at.Unix()))
+		} else if ctx.Err() == nil {
+			deps.Log.Warn("cannot look for backups", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Minute):
+		}
+	}
 }

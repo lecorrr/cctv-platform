@@ -26,6 +26,8 @@ COPY --from=build /out/ /usr/local/bin/
 # A new volume takes its owner from the folder that it is mounted on, so nothing has to run as root to write there.
 COPY --from=build --chown=65532:65532 /empty /recordings
 COPY --from=build --chown=65532:65532 /empty /videos
+COPY --from=build --chown=65532:65532 /empty /work
+COPY --from=build --chown=65532:65532 /empty /backups
 ENV PATH=/usr/local/bin
 USER 65532:65532
 CMD ["cctvctl"]

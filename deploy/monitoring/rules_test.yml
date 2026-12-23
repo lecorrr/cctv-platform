@@ -276,3 +276,18 @@ tests:
             exp_annotations:
               summary: "The audit log no longer has a record that it had: somebody has rewritten it, or the database is an older copy"
               first_step: '"cctvctl audit verify" names the record. The backups have the log as it was.'
+
+  # The clock of these tests starts at 0, and the newest backup is from its first hour.
+  - name: backups that stop
+    interval: 5m
+    input_series:
+      - { series: 'backup_newest_timestamp_seconds{service="api"}', values: "3600x400" }
+    alert_rule_test:
+      - { eval_time: 30h, alertname: BackupMissing }
+      - eval_time: 32h
+        alertname: BackupMissing
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: There was no backup for 1d 7h 0m 0s
+              first_step: Make one by hand and read what it says. Then look why the nightly one does not run.

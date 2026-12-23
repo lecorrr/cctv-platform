@@ -219,22 +219,28 @@ func (s *Store) read(ctx context.Context, sql string, args ...any) ([]search.Res
 	defer rows.Close()
 	var found []search.Result
 	for rows.Next() {
-		var r search.Result
-		var read detection.PlateRead
-		err := rows.Scan(&r.ID, &r.CameraID, &r.DeviceID, &r.SeenAt, &r.ReceivedAt, &read.Text, &read.Confidence,
-			&r.VehicleClass, &r.Colour, &r.SnapshotKey)
+		d, err := scan(rows)
 		if err != nil {
 			return nil, fmt.Errorf("ClickHouse search: %w", err)
 		}
-		if read.Text != "" {
-			r.Plate = &read
-		}
-		found = append(found, r)
+		found = append(found, search.Result{Detection: d})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("ClickHouse search: %w", err)
 	}
 	return found, nil
+}
+
+// scan reads the resultColumns.
+func scan(rows driver.Rows) (detection.Detection, error) {
+	var d detection.Detection
+	var read detection.PlateRead
+	err := rows.Scan(&d.ID, &d.CameraID, &d.DeviceID, &d.SeenAt, &d.ReceivedAt, &read.Text, &read.Confidence,
+		&d.VehicleClass, &d.Colour, &d.SnapshotKey)
+	if read.Text != "" {
+		d.Plate = &read
+	}
+	return d, err
 }
 
 // findPlates returns the recorded plates that the query means, with the number of characters that differ.

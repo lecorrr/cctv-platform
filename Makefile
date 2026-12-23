@@ -26,7 +26,7 @@ help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: secrets image up demo alerts cameras discover video search audit licence smoke drill status logs ps down destroy
-.PHONY: monitoring support support-view support-close
+.PHONY: monitoring support support-view support-close backup backups restore backup-drill
 .PHONY: centre centre-alerts centre-search centre-sites centre-drill centre-destroy
 secrets: ## create .env with random passwords, or add what an update needs
 	@deploy/secrets.sh
@@ -117,6 +117,18 @@ support-view: ## be the vendor: show a support package with the dashboard of its
 support-close: ## remove what support-view has unpacked
 	docker compose --file deploy/support-view/compose.yaml down --volumes
 	rm -rf .support
+
+backup: ## make an encrypted backup of everything in BACKUP_FOLDER, see .env
+	@deploy/backup.sh
+
+backups: ## list the backups
+	@$(RUN) --no-TTY restic snapshots --compact
+
+restore: ## put a backup in the place of what is here: SNAPSHOT=feedb18a, without it the newest
+	@deploy/restore.sh
+
+backup-drill: ## lose the whole demo, get it back from its backup and compare
+	@deploy/backup-drill.sh
 
 logs: ## follow the logs of the services
 	docker compose logs --follow --tail 50 ingest indexer alerter recorder api centre uplink mediamtx

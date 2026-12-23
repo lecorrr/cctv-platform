@@ -460,3 +460,22 @@ func TestADiagnosisNamesNobody(t *testing.T) {
 		assert.NotContains(t, string(text), private)
 	}
 }
+
+func TestTheNewestBackup(t *testing.T) {
+	s := newSite(t)
+	require.NoError(t, s.owner.EnsureInstallation(t.Context(), "setup"))
+	at, made, err := s.api.NewestBackup(t.Context())
+	require.NoError(t, err)
+	assert.False(t, made)
+	assert.WithinDuration(t, time.Now(), at, time.Minute, "without a backup it is when the platform was set up")
+
+	for _, snapshot := range []string{"first", "second"} {
+		require.NoError(t, s.owner.RecordAudit(t.Context(), audit.Entry{Actor: "cctvctl", Action: audit.BackupMade, Object: snapshot}))
+	}
+	records, err := s.owner.AuditRecords(t.Context(), postgres.AuditFilter{Limit: 1})
+	require.NoError(t, err)
+	at, made, err = s.api.NewestBackup(t.Context())
+	require.NoError(t, err)
+	assert.True(t, made)
+	assert.Equal(t, records[0].At.UTC(), at.UTC())
+}

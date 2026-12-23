@@ -31,6 +31,14 @@ x-service: &service
     retries: 12
     start_period: 5s
 
+x-tool: &tool
+  profiles: [tools]
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
 x-clickhouse: &clickhouse-access
   CLICKHOUSE_ADDR: clickhouse:9000
   CLICKHOUSE_USER: cctv
@@ -53,7 +61,7 @@ x-qdrant: &qdrant-access
 
 services:
   postgres:
-    image: postgres:18.7-alpine
+    image: &postgres-image postgres:18.7-alpine
     # The log says which statement failed and not with which values, because plates and logins are among them.
     command: ["postgres", "-c", "log_error_verbosity=terse", "-c", "log_min_error_statement=panic"]
     restart: unless-stopped
@@ -175,6 +183,8 @@ services:
     volumes:
       - recordings:/recordings
       - videos:/videos
+      - work:/work
+      - backups:/backups
     depends_on:
       postgres: { condition: service_healthy }
       nats: { condition: service_healthy }
@@ -344,13 +354,46 @@ services:
       CAMERA_SECRET: ${CAMERA_SECRET}
       EXCHANGE_SECRET: ${EXCHANGE_SECRET}
       VIDEO_FOLDER: /videos
+      WORK_FOLDER: /work
       PROMETHEUS_URL: http://prometheus:9090
       DEMO_CAMERA_HOST: camsim:8090
       DEMO_CAMERA_PASSWORD: ${DEMO_CAMERA_PASSWORD:-}
       TZ: ${TZ:-Europe/Kyiv}
     volumes:
       - videos:/videos:ro
+      - work:/work
     networks: [backend, cameras]
+
+  # Copies PostgreSQL into the work folder and back, for deploy/backup.sh and deploy/restore.sh.
+  postgres-client:
+    <<: *tool
+    image: *postgres-image
+    entrypoint: ["sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: cctv_owner
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: cctv
+    volumes:
+      - work:/work
+      - ./deploy/postgres:/scripts:ro
+    networks: [backend]
+
+  # Keeps the backups: encrypted, and what several of them have in common only once.
+  restic:
+    <<: *tool
+    image: restic/restic:0.20.0
+    environment:
+      RESTIC_REPOSITORY: /backups
+      RESTIC_PASSWORD: ${BACKUP_PASSWORD:?run make secrets}
+      RESTIC_CACHE_DIR: /tmp
+      TZ: ${TZ:-Europe/Kyiv}
+    volumes:
+      - ${BACKUP_FOLDER:?run make secrets}:/backups
+      - work:/work
+      - videos:/videos
+    tmpfs: [/tmp]
+    network_mode: none
 
   # docker compose run --rm opcli COMMAND
   opcli:
@@ -414,3 +457,6 @@ volumes:
   recordings:
   videos:
   prometheus:
+  # What the next backup is made of. It stays, so that only the detections that are new have to be written.
+  work:
+  backups:

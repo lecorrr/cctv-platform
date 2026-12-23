@@ -93,6 +93,18 @@ func (s *Store) AuditHead(ctx context.Context) (audit.Head, error) {
 	return head, nil
 }
 
+// NewestBackup returns when the newest backup was made. Without one it is false and the time when the platform was
+// set up.
+func (s *Store) NewestBackup(ctx context.Context) (at time.Time, made bool, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT at, action = $1 AS made FROM audit_records WHERE action IN ($1, $2) ORDER BY made DESC, seq DESC LIMIT 1`,
+		audit.BackupMade, audit.InstallationMade).Scan(&at, &made)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read when the newest backup was made: %w", err)
+	}
+	return at, made, nil
+}
+
 // EachAuditRecord passes every record to check, from the first one, until check returns an error.
 func (s *Store) EachAuditRecord(ctx context.Context, check func(audit.Record) error) error {
 	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {

@@ -252,10 +252,38 @@ func TestALostIndexIsFilledAgain(t *testing.T) {
 	s.mu.Lock()
 	s.saved = nil
 	s.mu.Unlock()
-	require.NoError(t, bus.Reindex(t.Context(), setup, bus.IndexEvents), "the worker keeps running")
+	require.NoError(t, bus.Rewind(t.Context(), setup, time.Time{}, bus.IndexEvents), "the worker keeps running")
 	eventuallySaved(t, s, want)
 	assert.Zero(t, lostMessages(t)-before)
-	require.Error(t, bus.Reindex(t.Context(), setup, "index-everything"))
+	require.Error(t, bus.Rewind(t.Context(), setup, time.Time{}, "index-everything"))
+}
+
+func TestAnOlderCopyLearnsWhatCameAfterIt(t *testing.T) {
+	n := testenv.StartNATS(t)
+	n.Setup()
+	_, setup := n.Connect("setup")
+	_, js := n.Connect("ingest")
+	s := &store{}
+	items := numbers(30)
+	before, after := items[:20], items[20:]
+	publish(t, js, before...)
+	startWorker(t, n, s)
+	eventuallySaved(t, s, before)
+	time.Sleep(10 * time.Millisecond)
+	copied := time.Now()
+	time.Sleep(10 * time.Millisecond)
+	publish(t, js, after...)
+	eventuallySaved(t, s, items)
+
+	s.mu.Lock()
+	s.saved = slices.Clone(before)
+	s.mu.Unlock()
+	require.NoError(t, bus.Rewind(t.Context(), setup, copied, bus.IndexEvents))
+	eventuallySaved(t, s, items)
+
+	require.NoError(t, bus.Rewind(t.Context(), setup, time.Now(), bus.IndexEvents), "nothing has come since")
+	time.Sleep(200 * time.Millisecond)
+	assert.Len(t, s.sorted(), len(items))
 }
 
 func lostMessages(t *testing.T) float64 {

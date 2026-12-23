@@ -3,7 +3,6 @@ package bus
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -133,22 +132,50 @@ func consumers() map[string][]jetstream.ConsumerConfig {
 	}
 }
 
-// Reindex lets IndexEvents or IndexVectors start again from the oldest detection in the stream, to fill an index that
-// was lost. The indexer may keep running.
-func Reindex(ctx context.Context, js jetstream.JetStream, consumer string) error {
-	for _, cfg := range consumers()[Detections] {
-		if cfg.Durable != consumer {
-			continue
-		}
-		if err := js.DeleteConsumer(ctx, Detections, consumer); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
-			return fmt.Errorf("consumer %s: %w", consumer, err)
-		}
-		if _, err := js.CreateOrUpdateConsumer(ctx, Detections, cfg); err != nil {
-			return fmt.Errorf("consumer %s: %w", consumer, err)
-		}
+// Rewind lets consumers of the detections go back to the first one that arrived after the given time, or to the oldest
+// one, to fill a database that was lost or that is an older copy. What they handle again counts once. The services may
+// keep running.
+func Rewind(ctx context.Context, js jetstream.JetStream, since time.Time, names ...string) error {
+	first, err := firstSince(ctx, js, since)
+	if err != nil {
+		return fmt.Errorf("find the first detection since %s: %w", since, err)
+	}
+	if first == 0 {
 		return nil
 	}
-	return fmt.Errorf("there is no consumer %s", consumer)
+	for _, name := range names {
+		if _, err := js.ResetConsumerToSequence(ctx, Detections, name, first); err != nil {
+			return fmt.Errorf("consumer %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// firstSince returns 0 when nothing has arrived since then.
+func firstSince(ctx context.Context, js jetstream.JetStream, since time.Time) (uint64, error) {
+	look := jetstream.ConsumerConfig{
+		AckPolicy: jetstream.AckNonePolicy, DeliverPolicy: jetstream.DeliverByStartTimePolicy, OptStartTime: &since, HeadersOnly: true,
+		InactiveThreshold: time.Minute, MemoryStorage: true,
+	}
+	if since.IsZero() {
+		look.DeliverPolicy, look.OptStartTime = jetstream.DeliverAllPolicy, nil
+	}
+	consumer, err := js.CreateConsumer(ctx, Detections, look)
+	if err != nil {
+		return 0, err
+	}
+	if consumer.CachedInfo().NumPending == 0 {
+		return 0, nil
+	}
+	msg, err := consumer.Next(jetstream.FetchMaxWait(5 * time.Second))
+	if err != nil {
+		return 0, err
+	}
+	meta, err := msg.Metadata()
+	if err != nil {
+		return 0, err
+	}
+	return meta.Sequence.Stream, nil
 }
 
 // Setup creates or updates the streams and consumers. The services themselves have no right to.
