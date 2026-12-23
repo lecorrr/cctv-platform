@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0, 2026-12-23
+
+Exchange between independent sites and a centre.
+
+- An installation can be the centre of others. The sites open one connection to it, over TLS on which both
+  sides show certificates of the centre's own authority. `cctvctl centre`, `site` and `uplink` make, join and
+  show it.
+- A plate with the scope `shared` is looked for at every site, and its alerts come to the centre in their newest
+  state. The line may be down for days: nothing is lost, and nothing comes twice.
+- A search can go to all sites at once. Each of them writes it into its own audit log and may refuse, and the
+  answer names those that were silent.
+- The centre remembers the newest record of each site's audit log and notices when the log was rewritten.
+  Either side can be restored from a backup and the two find together again.
+- Two new services, `centre` and `uplink`, which do nothing at an installation that stands alone.
+- `make centre` starts a centre for the demo on the same machine, and `make centre-drill` cuts the line.
+- A licence needs the new feature `exchange` for a centre and for each of its sites.
+- Contract of the operator API 1.3: `scope` in the watchlist, three new operations, the event `site-alert`.
+
 ## 0.3.0, 2026-12-23
 
 Licences that work without internet.

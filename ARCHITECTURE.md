@@ -56,6 +56,32 @@ An alert's video:
    name. The state, the hash in the audit log and the message for the outbox are one transaction.
 5. The alert goes to the operators again, now with its video. The API streams the file.
 
+Several sites and a centre, each of them a whole platform:
+
+```mermaid
+flowchart LR
+    subgraph site ["A site"]
+        sitepg[("PostgreSQL")] <--> uplink
+        sitech[("ClickHouse")] --> uplink
+    end
+    subgraph centre ["The centre"]
+        centre_service["centre"] <--> centrepg[("PostgreSQL")]
+        api2["api"] -->|"searches"| centre_service
+    end
+    uplink ==>|"opens the connection, TLS with two certificates"| centre_service
+```
+
+1. Every half minute, and as soon as something happens, `uplink` says how the site is doing, sends the newest
+   state of the alerts that the centre has not confirmed, and asks what has changed in the shared
+   watchlist.
+2. The entries that it gets go into the site's own watchlist, marked as the centre's. From there on the
+   `alerter` treats them like any others.
+3. `centre` stores the alerts of its sites and announces them, and the API there shows them live.
+4. When somebody at the centre searches the sites, the API asks each of them through `centre`, all at the same
+   time, and the site answers from its own ClickHouse.
+
+Why nothing gets lost or merged is in [ADR 12](docs/adr/0012-exchange-between-sites.md).
+
 ## Packages
 
 | Package | Owns | May import |
@@ -70,16 +96,19 @@ An alert's video:
 | `video` | which time belongs to an alert, which piece to keep, whether an MP4 is whole | |
 | `sealed` | encryption of what the database must not know | |
 | `licence` | what a licence grants, its signature, what holds after its end | |
+| `exchange` | what a site and its centre tell each other, and the check of what the other one says | `alert`, `audit`, `search` |
+| `pki` | the certificates by which the two know each other | |
 | `bus` | streams, publishing, the worker that reads in batches, dead letters | rules above |
 | `postgres`, `clickhouse`, `qdrant` | one database each, with its schema | rules above, no other adapter |
 | `mediamtx`, `onvif`, `videofiles` | the recording server, the cameras' own interface, the videos on the disk | rules above, no other adapter |
-| `ingest`, `alerter`, `recorder`, `relay`, `operator` | the work of the services | rules, `bus`, adapters, `service` |
+| `link` | questions and answers over the connection of a site | |
+| `ingest`, `alerter`, `recorder`, `relay`, `centre`, `uplink`, `operator` | the work of the services | rules, `bus`, `link`, adapters, `service` |
 | `licensing` | how this installation stands, read once a minute | `licence`, `postgres` |
 | `service` | configuration, logs, metrics, health, a clean stop | |
 | `sim` | made-up traffic and cameras for the demo and the tests | rules above |
 | `cmd/*` | wiring | everything |
 
-The first ten are the rules of the domain. They do no I/O, so their tests need neither a
+The first twelve are the rules of the domain. They do no I/O, so their tests need neither a
 database nor a network. The linter (`depguard` in `.golangci.yml`) refuses an import that breaks
 this table.
 
@@ -96,11 +125,14 @@ this table.
 | a camera | it shows as `offline` with the reason; an alert gets the piece that there is, or `missing` | the other cameras, all alerts |
 | MediaMTX | nothing is recorded meanwhile; videos that are due wait for it; playing a recording answers 503 | alerts, searches, the videos of older alerts |
 | `recorder` | MediaMTX goes on recording; cameras show as `unknown` after three minutes; videos are cut later, as long as the recording is kept | everything else |
+| the line to the centre, or the centre | alerts for it wait in the database, one row each; plates that the centre added meanwhile come later; `cctvctl status` says since when | everything at the site, with the plates that it knows |
+| a site, seen from the centre | it shows as offline after 90 seconds, and a search names it as silent | the other sites |
+| `uplink` or `centre` | the same as without the line | everything else on both sides |
 | the disk for videos | `recorder` tries again, `video_folder_free_bytes` shows it before | everything else |
 | the whole server | after the start every service waits for what it needs and continues where it stopped | |
 
 `make drill` goes through the databases, NATS, MediaMTX, the cameras and the whole server on a
-running stack.
+running stack, and `make centre-drill` through the line, the centre and the site.
 
 Every service reports `/readyz` with the reason when something that it cannot do without is
 missing, and `/livez` as long as it runs. The API does not count the search databases among those,
@@ -108,7 +140,7 @@ because alerts matter more than searches.
 
 Things that would fail silently are made to speak up: a full stream drops detections that nobody
 has read (`consumer_lost_messages_total`), a message cannot be processed (dead letters), the audit
-log was shortened (the copy of its head), a camera sends nothing although the recording server calls
+log was shortened (the copy of its head) or that of a site was rewritten (the centre remembers it), a camera sends nothing although the recording server calls
 it online (`cameras_recorded`), a video breaks off in the middle (the connection is cut, so no client
 takes half of it for the whole).
 
@@ -129,12 +161,17 @@ Who is expected to try something, what for, and what stands in the way.
 | A stolen camera server reports made-up detections | Its key works for its own cameras only, and can be revoked. What it reported before is marked with its id. |
 | Guessing passwords | Argon2id, at least 15 characters, a lock after five failures, the same answer for every refusal. The number of sign-ins per address has to be limited by the reverse proxy. |
 | A service is taken over | Its database role and its NATS user can do only what the service does. ingest cannot read alerts, the alerter cannot read detections of the past, the API cannot create users. |
+| A stranger at the port for the sites | It opens only at a centre. Without a certificate of that centre the connection ends before a word is said, and so it does with one of a site that was removed ([ADR 12](docs/adr/0012-exchange-between-sites.md)). |
+| A site is taken over | It can speak for itself only: it can neither hear nor say anything for another site, and does not learn which there are. It knows the shared plates, because it has to look for them. |
+| The centre is taken over | It cannot reach into a site: no port is open there. It can add plates and search, both is in the log of each site, and a site can switch searches off. |
+| Somebody exchanges the files with which a site joins | Both programs print a fingerprint of the centre's authority, for the two administrators to compare. The files themselves hold nothing secret. |
+| The administrator of a site rewrites its audit log | The centre remembers the newest record and asks to see it again. |
 | A stranger on the network | Databases and NATS are reachable only inside the Compose network, which has no way out. MediaMTX is also in a second network, from which it reaches the cameras; it publishes no port and asks every caller but Prometheus for a password. |
 | Reports or requests made to overload the platform | Limits on body size, detections per report, time range, plates per pattern and memory per container. |
 | Prepared input | Queries use bound parameters. The contract is checked before the code runs. A device chooses its snapshot keys, so whoever opens such a key must treat it as untrusted. |
 
-Accepted for now: no TLS between the services, one ClickHouse user for reading and writing, no
-second factor. RTSP and ONVIF are not encrypted unless the camera offers it, so cameras belong into a
+Accepted for now: no TLS between the services of one installation, one ClickHouse user for reading and
+writing, no second factor. RTSP and ONVIF are not encrypted unless the camera offers it, so cameras belong into a
 network of their own. Whoever controls the server controls the platform.
 
 ## How to add things
@@ -152,6 +189,9 @@ network of their own. Whoever controls the server controls the platform.
   `mediamtx.Recordings`. Nothing else knows how MediaMTX is spoken to.
 - **A feature that is sold on its own:** a name in `licence.Features`, and the place that asks for it: for an
   operation of the API a line in `operator.licensed`. Licences that were issued before do not include it.
+- **Something new between the sites and the centre:** a message in `api/proto/cctv/exchange/v1`, who owns the
+  record, and by what each side knows what the other one has. The other side may be older, so a question that
+  it does not know must not be an error that stops the rest.
 - **A new database for something:** a package beside the others. If the rules have to import it,
   something is in the wrong place.
 - **A change to the PostgreSQL or ClickHouse schema:** a new file in `migrations`. The previous
