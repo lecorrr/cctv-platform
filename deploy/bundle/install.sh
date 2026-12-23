@@ -135,6 +135,15 @@ done
 if [ -n "$backup_folder" ] && [ ! -e "$etc/secrets.env" ]; then
     [ -n "$bring_kubernetes" ] || fail "--from-backup needs the images here, so it does not work with --existing-cluster"
     [ "$(stat --format %u "$backup_folder")" = 65532 ] || fail "$backup_folder does not belong to the user 65532: chown -R 65532:65532 $backup_folder"
+    # Kubernetes answers before it has loaded its images, and here one of them is needed at once.
+    image=docker.io/$(tar -xzOf chart.tgz cctv-platform/values.yaml | sed -n 's/^ *restic: \(restic.*\)/\1/p')
+    echo "loading the images"
+    tries=0
+    until k3s ctr images ls --quiet 2> /dev/null | grep -qxF "$image"; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 300 ] || fail "Kubernetes has not loaded the images. This says why: journalctl -u k3s"
+        sleep 2
+    done
     printf 'The password of the backups: '
     [ ! -t 0 ] || stty -echo
     read -r password
@@ -143,9 +152,8 @@ if [ -n "$backup_folder" ] && [ ! -e "$etc/secrets.env" ]; then
     umask 077
     trap 'rm -f "$etc/restic.env" "$etc/secrets.env.new"' EXIT
     printf 'RESTIC_PASSWORD=%s\n' "$password" > "$etc/restic.env"
-    image=$(tar -xzOf chart.tgz cctv-platform/values.yaml | sed -n 's/^ *restic: \(restic.*\)/\1/p')
     k3s ctr run --rm --user 65532:65532 --env-file "$etc/restic.env" --mount "type=bind,src=$backup_folder,dst=/backups,options=rbind:ro" \
-        "docker.io/$image" "settings-$$" restic --repo /backups --no-cache --no-lock dump "${SNAPSHOT:-latest}" /work/settings.env > "$etc/secrets.env.new" ||
+        "$image" "settings-$$" restic --repo /backups --no-cache --no-lock dump "${SNAPSHOT:-latest}" /work/settings.env > "$etc/secrets.env.new" ||
         fail "The passwords cannot be read from the backup."
     mv "$etc/secrets.env.new" "$etc/secrets.env"
     echo "took the passwords out of the backup"
