@@ -92,3 +92,108 @@ jobs:
         run: |
           docker compose --profile demo logs --tail 200
           [ ! -e .env.centre ] || docker compose --env-file .env.centre logs --tail 100
+
+  # The file that a customer gets, on a machine that plays the server. Every image has to come out of that file.
+  kubernetes:
+    name: Installation without internet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PLATFORM: kubernetes
+      KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      SETTINGS: /etc/cctv-platform/secrets.env
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make room
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc && df -h /
+      - name: The vendor builds two versions
+        run: |
+          for version in v0.0.1 v0.0.2; do
+            make bundle VERSION=$version
+            tar -xf dist/cctv-platform-$version-amd64.tar -C "$RUNNER_TEMP" && rm dist/cctv-platform-$version-amd64.tar
+          done
+          docker images --quiet | sort -u | grep -v "$(docker images --quiet cctv-platform:v0.0.1)" | xargs docker rmi --force > /dev/null || true
+          docker builder prune --all --force > /dev/null
+          echo "VENDOR_KEY=$(openssl pkey -in .vendor/release.key -pubout -outform DER | sha256sum | cut -c 1-32)" >> "$GITHUB_ENV"
+      - name: The administrator installs the first one
+        working-directory: ${{ runner.temp }}/cctv-platform-v0.0.1
+        run: |
+          sudo ./install.sh --check < /dev/null && exit 1 # it must ask about the key first
+          sudo --preserve-env=VENDOR_KEY ./install.sh --check
+          sudo --preserve-env=VENDOR_KEY ./install.sh
+          sudo cctv demo
+          sudo cctv pods
+      - name: Nothing was fetched from the internet
+        run: |
+          fetched=$(sudo -E kubectl get events --all-namespaces --field-selector reason=Pulling --output name)
+          [ -z "$fetched" ] || { sudo -E kubectl get events --all-namespaces | grep Pull; exit 1; }
+      - name: Alerts arrive, searches answer and the audit log is intact
+        run: sudo -E deploy/smoke.sh
+      - name: Every database goes away once, then the power
+        run: script --quiet --return --command 'sudo -E deploy/drill.sh' /dev/null
+      - name: A backup is made and put back
+        run: |
+          sudo cctv backup
+          echo y | sudo cctv restore
+      - name: Who may talk to whom
+        run: |
+          grafana_reaches() {
+            time=$(sudo -E kubectl --namespace cctv exec deployment/grafana -- \
+              curl --silent --max-time 5 --output /dev/null --write-out '%{time_connect}' "http://$1" || true)
+            echo "to $1: $time seconds" && [ "$time" != 0.000000 ]
+          }
+          grafana_reaches prometheus:9090
+          for other in postgres:5432 api:8080 nats:4222; do
+            if grafana_reaches "$other"; then echo "nobody allowed that"; exit 1; fi
+          done
+      - name: A name, a certificate and a folder for the backups, and HTTPS from outside
+        working-directory: ${{ runner.temp }}/cctv-platform-v0.0.1
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=cctv.test -addext subjectAltName=DNS:cctv.test -keyout tls.key -out tls.crt
+          sudo -E kubectl --namespace cctv create secret tls platform-tls --cert=tls.crt --key=tls.key
+          sudo install --directory --owner 65532 --group 65532 /mnt/backups
+          sudo sed -i 's/^host: .*/host: cctv.test/; s/^tlsSecret: .*/tlsSecret: platform-tls/; s|^backupFolder: .*|backupFolder: /mnt/backups|' /etc/cctv-platform/values.yaml
+          sudo ./install.sh
+          asks_who_it_is() {
+            for _ in $(seq 40); do
+              code=$(curl --silent --output /dev/null --write-out '%{http_code}' --cacert tls.crt --resolve cctv.test:443:127.0.0.1 "$@" || true)
+              [ "$code" != 401 ] || return 0
+              sleep 2
+            done
+            echo "$code instead of 401: $*" && return 1
+          }
+          asks_who_it_is https://cctv.test/v1/alerts
+          asks_who_it_is --request POST --header 'Content-Type: application/json' --data '{}' https://cctv.test/v1/detections
+      - name: An update to the second version, and back again
+        working-directory: ${{ runner.temp }}
+        run: |
+          runs() { sudo cctv licence request | grep --quiet "\"version\": \"$1\""; }
+          echo x >> cctv-platform-v0.0.2/README.txt
+          sudo cctv update cctv-platform-v0.0.2 && exit 1 # somebody has changed it
+          sed -i '$ d' cctv-platform-v0.0.2/README.txt
+          sudo cctv update cctv-platform-v0.0.2
+          runs v0.0.2
+          sudo cctv rollback
+          runs v0.0.1
+          sudo cctv status
+      - name: The server is lost, and another one starts from the backup
+        working-directory: ${{ runner.temp }}/cctv-platform-v0.0.2
+        run: |
+          sudo cctv backup
+          password=$(sudo sed -n 's/^BACKUP_PASSWORD=//p' /etc/cctv-platform/secrets.env)
+          sudo k3s-uninstall.sh > /dev/null
+          sudo rm -r /etc/cctv-platform /opt/cctv-platform
+          echo "$password" | sudo --preserve-env=VENDOR_KEY ./install.sh --from-backup /mnt/backups
+          sudo cctv status
+      - name: What is there
+        if: failure()
+        run: |
+          sudo tail -n 50 /etc/cctv-platform/k3s.log || true
+          sudo -E kubectl get pods,pvc --all-namespaces --output wide || true
+          sudo -E kubectl get events --all-namespaces --sort-by .lastTimestamp | tail -n 60 || true
+          for pod in $(sudo -E kubectl --namespace cctv get pods --output name); do
+            echo "== $pod"
+            sudo -E kubectl --namespace cctv logs "$pod" --all-containers --tail 40 || true
+          done

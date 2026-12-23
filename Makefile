@@ -27,7 +27,7 @@ help: ## show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: secrets image up demo alerts cameras discover video search audit licence smoke drill status logs ps down destroy
-.PHONY: monitoring support support-view support-close backup backups restore backup-drill
+.PHONY: monitoring support support-view support-close backup backups restore backup-drill bundle
 .PHONY: centre centre-alerts centre-search centre-sites centre-drill centre-destroy
 secrets: ## create .env with random passwords, or add what an update needs
 	@deploy/secrets.sh
@@ -133,6 +133,9 @@ restore: ## put a backup in the place of what is here: SNAPSHOT=feedb18a, withou
 
 backup-drill: ## lose the whole demo, get it back from its backup and compare
 	@deploy/backup-drill.sh
+
+bundle: image ## build the one file that installs the platform on a server without internet
+	@deploy/bundle/build.sh $(VERSION)
 
 logs: ## follow the logs of the services
 	docker compose logs --follow --tail 50 ingest indexer alerter recorder api centre uplink mediamtx

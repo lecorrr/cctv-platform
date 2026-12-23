@@ -1,0 +1,74 @@
+#!/bin/sh
+# The administrator's command on a server with Kubernetes. /usr/local/bin/cctv is a link to that of the current version.
+set -eu
+here=$PWD
+versions=/opt/cctv-platform
+home=$versions/current
+export HELM_QPS=50 HELM_BURST_LIMIT=200 # there is one server, and one person who asks it
+export PLATFORM=kubernetes CHART=$home/chart.tgz KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}" PATH="$home/bin:/usr/local/bin:$PATH"
+
+case "${1:-help}" in
+    help)
+        cat <<'TEXT'
+usage: cctv COMMAND
+
+  backup                make a backup now
+  backups               list the backups
+  restore [SNAPSHOT]    put a backup in the place of everything that is here
+  support [HOURS]       pack what the vendor needs to find a fault, without plates and passwords
+  dashboard             show the metrics and the alarms at http://127.0.0.1:8484 until you press Ctrl+C
+  pods                  show what runs
+  update FOLDER         install the version whose bundle was unpacked there, if the vendor signed it
+  rollback              go back to the version that ran before this one
+  demo                  add a made-up site with traffic, for trying the platform out
+
+Everything else goes to cctvctl:
+
+TEXT
+        # Without those that only the scripts need.
+        kubectl --namespace cctv exec deployment/toolbox --container ctl -- cctvctl 2>&1 |
+            grep '^  ' | grep -vE '^  (setup|support|backup|restore|demo|health|idle) ' || true
+        ;;
+    backup) exec "$home/deploy/backup.sh" ;;
+    backups) exec kubectl --namespace cctv exec deployment/toolbox --container restic -- restic snapshots --compact ;;
+    restore) SNAPSHOT=${2:-latest} exec "$home/deploy/restore.sh" ;;
+    support) OUTPUT=$here HOURS=${2:-6} exec "$home/deploy/support.sh" ;;
+    demo) exec "$home/deploy/demo.sh" ;;
+    dashboard)
+        echo "http://127.0.0.1:8484, the user is admin and the password is GRAFANA_PASSWORD in /etc/cctv-platform/secrets.env"
+        exec kubectl --namespace cctv port-forward service/grafana 8484:3000
+        ;;
+    update)
+        # What is installed decides whether to trust the bundle. Its own installer could have been changed with the rest.
+        cd "${2:?usage: cctv update FOLDER}"
+        if openssl pkeyutl -verify -pubin -inkey /etc/cctv-platform/vendor.pub -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig > /dev/null 2>&1 &&
+            sha256sum --check --quiet SHA256SUMS; then
+            exec ./install.sh
+        fi
+        echo "This bundle is damaged, or somebody else made it. Do not install it." >&2
+        exit 1
+        ;;
+    pods) exec kubectl --namespace cctv get pods --output wide ;;
+    rollback)
+        # Not to the last revision: that may be a change of the settings, or an update that failed.
+        # shellcheck disable=SC2046 # two words
+        set -- $(helm history cctv --namespace cctv --output yaml | awk '
+            /^- app_version:/ { version = $3 }
+            /^  revision:/ { revision = $2 }
+            /^  status:/ { versions[revision] = version; worked[revision] = $2 ~ /^(superseded|deployed)$/; last = revision }
+            END { for (r = last - 1; r > 0; r--) if (worked[r] && versions[r] != versions[last]) { print r, versions[r]; exit } }')
+        if [ $# != 2 ]; then
+            echo "There is no other version to go back to." >&2
+            exit 1
+        fi
+        echo "going back to $2"
+        helm rollback cctv "$1" --namespace cctv --wait --wait-for-jobs --timeout 15m > /dev/null
+        [ ! -d "$versions/$2" ] || ln -sfn "$2" "$versions/current"
+        ;;
+    *)
+        terminal=
+        [ ! -t 0 ] || terminal=--tty
+        # shellcheck disable=SC2086 # nothing or one word
+        exec kubectl --namespace cctv exec --stdin $terminal deployment/toolbox --container ctl -- cctvctl "$@"
+        ;;
+esac
