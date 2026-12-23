@@ -29,10 +29,13 @@ async function open(login: string, look: { colorScheme?: "light" | "dark"; local
 }
 const step = (name: string) => console.log(`  ${name} ... ok`);
 const picture = async (page: Page, name: string) => { if (pictures) await page.screenshot({ path: join(pictures, `${name}.png`) }); };
-// The vehicle passes ten seconds after the beginning, and the player starts shortly before that.
+// How long a video is depends on the recording: after a power cut it can be some seconds. So this only asks that it moves.
 const plays = (page: Page, where: string) => page.waitForFunction((where) => {
   const video = document.querySelector<HTMLVideoElement>(`${where} video`);
-  return video && video.videoWidth > 0 && video.currentTime > 9;
+  if (!video || video.videoWidth === 0 || video.paused) return false;
+  const before = Number(video.dataset["seen"] ?? NaN);
+  video.dataset["seen"] = String(video.currentTime);
+  return video.currentTime > before;
 }, where);
 
 try {
