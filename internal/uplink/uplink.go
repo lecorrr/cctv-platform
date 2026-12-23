@@ -24,6 +24,7 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/pki"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/sealed"
+	"github.com/lecorrr/cctv-platform/internal/service"
 )
 
 const (
@@ -49,9 +50,8 @@ var (
 	waiting = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "uplink_alerts_waiting", Help: "Alerts whose newest state the centre has not confirmed.",
 	})
-	certificateDays = promauto.NewGauge(prometheus.GaugeOpts{
-		Name: "uplink_certificate_days_left", Help: "Days until the site's certificate ends. It is renewed halfway.",
-	})
+	certificateDays = service.NewLateGauge("uplink_certificate_days_left",
+		"Days until the site's certificate ends. It is renewed halfway.")
 )
 
 type Uplink struct {

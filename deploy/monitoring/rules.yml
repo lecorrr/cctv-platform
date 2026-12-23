@@ -128,7 +128,9 @@ groups:
   - name: licence and exchange
     rules:
       - alert: LicenceEnds
-        expr: max(licence_days_left) < 30
+        # A trial has 30 days, so it does not begin with an alarm. The time of grace is one, from its first day.
+        expr: |
+          max(licence_days_left{state="trial"}) < 10 or max(licence_days_left{state!="trial"}) < 45
         labels: { severity: warning }
         annotations:
           summary: "The licence, the trial or the time of grace ends in {{ $value | printf \"%.0f\" }} days"

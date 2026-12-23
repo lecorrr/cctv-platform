@@ -16,6 +16,7 @@ import (
 	"github.com/lecorrr/cctv-platform/internal/gen/operatorapi"
 	"github.com/lecorrr/cctv-platform/internal/postgres"
 	"github.com/lecorrr/cctv-platform/internal/search"
+	"github.com/lecorrr/cctv-platform/internal/service"
 )
 
 func (s *server) ListAuditRecords(ctx context.Context, req operatorapi.ListAuditRecordsRequestObject) (operatorapi.ListAuditRecordsResponseObject, error) {
@@ -96,9 +97,8 @@ var (
 	auditLogBroken = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "audit_log_broken", Help: "1 while the audit log no longer has the record whose hash was copied last.",
 	})
-	newestBackup = promauto.NewGauge(prometheus.GaugeOpts{
-		Name: "backup_newest_timestamp_seconds", Help: "When the newest backup was made, or when the platform was set up if there is none.",
-	})
+	newestBackup = service.NewLateGauge("backup_newest_timestamp_seconds",
+		"When the newest backup was made, or when the platform was set up if there is none.")
 )
 
 // KeepAuditHead copies the head of the audit log to NATS whenever it has moved. Whoever cuts records off the end

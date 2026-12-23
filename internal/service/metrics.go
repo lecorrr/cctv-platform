@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"math"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -19,6 +20,14 @@ var (
 		Name: "log_messages_total", Help: "Messages in the log, by level. It says when something began, also after the log is gone.",
 	}, []string{"level"})
 )
+
+// NewLateGauge is for a number whose zero would be bad news, such as the days that are left of something. Until it is set
+// for the first time it is not a number, so nobody takes the zero before that for a fact.
+func NewLateGauge(name, help string) prometheus.Gauge {
+	gauge := promauto.NewGauge(prometheus.GaugeOpts{Name: name, Help: help})
+	gauge.Set(math.NaN())
+	return gauge
+}
 
 // counted counts what it passes on.
 type counted struct{ slog.Handler }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -110,4 +112,21 @@ func TestAFailedPartStopsTheService(t *testing.T) {
 	})
 	require.ErrorIs(t, err, broken)
 	assert.ErrorContains(t, err, "worker")
+}
+
+func TestALateGaugeIsNotANumberBeforeItIsSet(t *testing.T) {
+	gauge := NewLateGauge("days_left_in_a_test", "Days.")
+	exported := func() float64 {
+		families, err := prometheus.DefaultGatherer.Gather()
+		require.NoError(t, err)
+		for _, f := range families {
+			if f.GetName() == "days_left_in_a_test" {
+				return f.GetMetric()[0].GetGauge().GetValue()
+			}
+		}
+		return -1
+	}
+	assert.True(t, math.IsNaN(exported()))
+	gauge.Set(0)
+	assert.Zero(t, exported())
 }

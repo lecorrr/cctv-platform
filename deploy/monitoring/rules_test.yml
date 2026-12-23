@@ -200,7 +200,7 @@ tests:
   - name: a site alone, with a licence for a year
     interval: 1m
     input_series:
-      - { series: 'licence_days_left{service="api"}', values: "300x60" }
+      - { series: 'licence_days_left{service="api", state="valid"}', values: "300x60" }
       - { series: 'uplink_joined{service="uplink"}', values: "0x60" }
       - { series: 'uplink_connected{service="uplink"}', values: "0x60" }
       - { series: 'uplink_certificate_days_left{service="uplink"}', values: "0x60" }
@@ -212,7 +212,10 @@ tests:
   - name: a site whose centre is away for long
     interval: 1m
     input_series:
-      - { series: 'licence_days_left{service="api"}', values: "12.4x60" }
+      # A trial becomes a licence, which ends, and then there is a time of grace.
+      - { series: 'licence_days_left{service="api", state="trial"}', values: "30x10 9.6x10 stale" }
+      - { series: 'licence_days_left{service="api", state="valid"}', values: "_x21 300x5 29.7x5 stale" }
+      - { series: 'licence_days_left{service="api", state="grace"}', values: "_x33 30x10 0x60" }
       - { series: 'uplink_joined{service="uplink"}', values: "1x60" }
       - { series: 'uplink_connected{service="uplink"}', values: "1x10 0x50" }
       - { series: 'uplink_certificate_days_left{service="uplink"}', values: "40x60" }
@@ -232,13 +235,25 @@ tests:
             exp_annotations:
               summary: The certificate of this site was not renewed
               first_step: Bring the site in touch with its centre. After the last day it has to join again.
-      - eval_time: 30m
+      - { eval_time: 5m, alertname: LicenceEnds }
+      - eval_time: 15m
         alertname: LicenceEnds
         exp_alerts:
           - exp_labels: { severity: warning }
             exp_annotations:
-              summary: The licence, the trial or the time of grace ends in 12 days
-              first_step: '"cctvctl licence request" makes the file that the vendor needs.'
+              summary: The licence, the trial or the time of grace ends in 10 days
+              first_step: &licence '"cctvctl licence request" makes the file that the vendor needs.'
+      - { eval_time: 25m, alertname: LicenceEnds }
+      - eval_time: 30m
+        alertname: LicenceEnds
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations: { summary: "The licence, the trial or the time of grace ends in 30 days", first_step: *licence }
+      - eval_time: 38m
+        alertname: LicenceEnds
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations: { summary: "The licence, the trial or the time of grace ends in 30 days", first_step: *licence }
 
   - name: a centre with two sites
     interval: 1m
@@ -281,7 +296,7 @@ tests:
   - name: backups that stop
     interval: 5m
     input_series:
-      - { series: 'backup_newest_timestamp_seconds{service="api"}', values: "3600x400" }
+      - { series: 'backup_newest_timestamp_seconds{service="api"}', values: "NaN 3600x400" }
     alert_rule_test:
       - { eval_time: 30h, alertname: BackupMissing }
       - eval_time: 32h

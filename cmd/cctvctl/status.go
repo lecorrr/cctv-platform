@@ -155,6 +155,9 @@ func (d *databases) writeAlarms(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if len(firing) == 0 {
+		fmt.Fprintln(w, "no alarms")
+	}
 	for _, a := range firing {
 		fmt.Fprintf(w, "ALARM since %s, %s: %s\n      %s\n", a.ActiveAt.Local().Format(time.DateTime), a.Labels["alertname"], a.Annotations["summary"], a.Annotations["first_step"])
 	}

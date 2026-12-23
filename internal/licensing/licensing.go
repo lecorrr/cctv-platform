@@ -17,9 +17,10 @@ import (
 
 const readInterval = time.Minute
 
-var daysLeft = promauto.NewGauge(prometheus.GaugeOpts{
-	Name: "licence_days_left", Help: "Days until the trial, the licence or the time of grace ends. 0 when it has ended.",
-})
+var daysLeft = promauto.NewGaugeVec(prometheus.GaugeOpts{
+	Name: "licence_days_left",
+	Help: "Days until the state ends that the installation is in: trial, valid or grace. 0 when it has ended.",
+}, []string{"state"})
 
 // View is how the installation stands, and what that was judged by.
 type View struct {
@@ -89,12 +90,15 @@ func (k *Keeper) read(ctx context.Context) (View, error) {
 	if !v.Until.IsZero() {
 		left = time.Until(v.Until).Hours() / 24
 	}
-	daysLeft.Set(left)
 
 	k.mu.Lock()
 	before := k.last
 	k.last = &v
 	k.mu.Unlock()
+	if before == nil || before.State != v.State {
+		daysLeft.Reset()
+	}
+	daysLeft.WithLabelValues(string(v.State)).Set(left)
 	if before == nil || before.State != v.State || before.Problem != v.Problem {
 		level := slog.LevelInfo
 		if v.State == licence.Grace || v.State == licence.Ended || v.Problem != "" {
